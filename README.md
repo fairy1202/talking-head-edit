@@ -102,6 +102,11 @@ python3 <skill-dir>/scripts/analyze_video.py --input "/绝对路径/视频.mp4"
 ```json
 {
   "video": "/绝对路径/视频.mp4",
+  "chapters": [
+    {"name": "开头", "start": 0},
+    {"name": "第一章", "start": 30},
+    {"name": "结尾", "start": 300}
+  ],
   "items": [
     {"start": 0.0, "end": 2.5, "style": "固定口播条", "text": "现在的 Agent 产品越来越多"},
     {"start": 2.5, "end": 6.1, "style": "编号说明卡",
@@ -124,7 +129,7 @@ python3 <skill-dir>/scripts/analyze_video.py --input "/绝对路径/视频.mp4"
 python3 <skill-dir>/scripts/render_preview.py --plan plan.json --text-plan "文案方案.md"
 ```
 
-导出样式表 + 每段文本 + 口播文稿 + 图片 / 文档 / 视频素材小节。此步骤不生成图片也不生成视频。
+导出样式表 + 每段文本 + 口播文稿 + 素材小节 + `分:秒` 章节划分。此步骤不生成图片也不生成视频；`--apply-text` 会把文字与章节修改一起写回 JSON。
 
 ### 5. 用户改完文字稿后回写
 
@@ -144,15 +149,15 @@ python3 <skill-dir>/scripts/render_preview.py --plan plan.json --stills "关键�
 
 输出每个样式段「文字已全部出现」的代表帧与拼图 `contact.jpg`。此步骤只出图，不修改视频。
 
-### 7. 用户确认后渲染预览片
+### 7. 用户确认后只渲染一个合并视频
 
 ```bash
 python3 <skill-dir>/scripts/render_preview.py --plan plan.json
 ```
 
-默认在当前目录生成 `<视频名>_字幕预览.mp4`，原片不改动，同时打印执行表（样式名 / 时间 / 文案 / 音效）。
+默认在当前目录只生成 `<视频名>_字幕预览_章节进度条.mp4`，字幕、花字、音效与章节进度条合在同一视频中。中间字幕版自动清理，原片不改动，同时打印执行表（样式名 / 时间 / 文案 / 音效）。
 
-### 8. 加章节进度条（可选）
+### 8. 给已有视频单独补加章节进度条（可选）
 
 ```bash
 python3 <skill-dir>/scripts/add_progress_bar.py \
@@ -189,7 +194,7 @@ python3 <skill-dir>/scripts/add_progress_bar.py \
 ## 规则要点
 
 - **禁止字段**：`kind`、`font`、`anim`、`text_color`、`box_color`、`box_alpha`、`size`、`letter_spacing`、`panel_style`、`image_scale`、`doc`、`doc_h`、`pip` 等任何外观参数；`video_fx` 必须为空。
-- **允许字段**：`style`、`start`、`end`、`text`、`sfx`、`item_starts`，以及 `pos`、`x`、`y`、`circle_x`、`circle_y`；素材字段 `image`（居中图片）、`md`（显示md文档）、`title` / `clip`（视频讲解）；顶层例外 `"caption_style": {"box_alpha": 0.3}`。
+- **允许字段**：`style`、`start`、`end`、`text`、`sfx`、`item_starts`，以及 `pos`、`x`、`y`、`circle_x`、`circle_y`；素材字段 `image`（居中图片）、`md`（显示md文档）、`title` / `clip`（视频讲解）；顶层必须有 `chapters`（仅 `name` / `start`），例外 `"caption_style": {"box_alpha": 0.3}`。
 - **素材段不与其他花字重叠**：`居中图片`、`显示md文档`、`视频讲解` 段内不要叠加其它文字样式。
 - **音效**：只配在花字出现的那一下，可用剪映音效名或 `pop`、`ding`、`click`、`shutter`、`whoosh`、`page`、`bubble`、`hit`、`spring`、`type`。
 - **预览 ≠ 成片**：预览用系统字体与合成占位音效，联动画面效果由脚本裁切 / 合成；正式成片按脚本打印的执行表在剪映里完成（详见 `SKILL.md` 第 9 节）。

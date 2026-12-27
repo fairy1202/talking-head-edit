@@ -10,6 +10,7 @@
 plan.json 结构（新方案只允许写 style 名字，不写字体/颜色/动画等外观字段）：
 {
   "video": "原片路径",
+  "chapters": [{"name": "开头", "start": 0}, {"name": "第一章", "start": 30}, {"name": "结尾", "start": 300}],
   "items": [
     {"start": 1.0, "end": 3.2, "style": "固定口播条", "text": "这一句只出口播字幕"},
     {"start": 3.2, "end": 6.1, "style": "编号说明卡", "text": "主题\\n要点一\\n要点二",
@@ -49,7 +50,8 @@ plan.json 结构（新方案只允许写 style 名字，不写字体/颜色/动�
 任何自定义外观或动效字段都会在 validate_plan 中报错，确保新视频只能按这套联动样式剪辑。重渲染旧方案时加 --allow-legacy。
 口播字幕固定为白色常规黑体、无描边投影、字号 56、18% 半透明深色圆角底条，逐句直切无动画；
 仅极亮背景可在顶层写 "caption_style": {"box_alpha": 0.3} 把底条提到 30%。
-成片默认写到当前工作目录下的 <视频名>_字幕预览.mp4。原片始终保留，不覆盖。
+成片默认写到当前工作目录下的 <视频名>_字幕预览_章节进度条.mp4，字幕花字与进度条合在同一视频中；
+中间字幕版只放在临时目录，成功后自动清理。文案方案中的章节时间统一显示为分:秒。原片始终保留，不覆盖。
 """
 import argparse
 import glob
@@ -323,6 +325,46 @@ def validate_plan(plan):
             errs.append("第 %d 段画面处理（%s）的参数不符合锁定预设" % (k + 1, name))
     if errs:
         raise ValueError("样式不符合锁定的 14 个命名样式：\n  - " + "\n  - ".join(errs))
+
+
+def validate_chapters(plan, duration=None):
+    """章节是方案内容而非文字样式：首章从 0 开始，时间严格递增。"""
+    chapters = plan.get("chapters")
+    if not isinstance(chapters, list) or not chapters:
+        raise ValueError("方案必须包含非空顶层 chapters：[{\"name\": \"开头\", \"start\": 0}, ...]")
+    previous = -1.0
+    for i, chapter in enumerate(chapters, 1):
+        if not isinstance(chapter, dict) or set(chapter) != {"name", "start"}:
+            raise ValueError("第 %d 个章节只能包含 name 和 start 两个字段" % i)
+        name = str(chapter.get("name") or "").strip()
+        if not name:
+            raise ValueError("第 %d 个章节名不能为空" % i)
+        try:
+            start = float(chapter["start"])
+        except (TypeError, ValueError):
+            raise ValueError("第 %d 个章节 start 必须是数值秒数" % i)
+        if start < 0 or (i == 1 and start != 0):
+            raise ValueError("章节时间不能为负数，且首章必须从 0 秒开始")
+        if start <= previous:
+            raise ValueError("章节 start 必须按时间严格递增")
+        if duration is not None and start >= duration:
+            raise ValueError("第 %d 个章节起点 %.3f 超出视频时长 %.3f" % (i, start, duration))
+        previous = start
+
+
+def format_chapter_time(seconds):
+    """方案给用户看的统一分:秒格式；JSON 内仍保留数值秒数。"""
+    total = int(round(float(seconds)))
+    return "%02d:%02d" % (total // 60, total % 60)
+
+
+def parse_chapter_time(text):
+    """把用户填写的分:秒写回数值秒数。"""
+    value = str(text).strip()
+    match = re.fullmatch(r"(\d+):([0-5]\d)", value)
+    if not match:
+        raise ValueError("章节起始时间必须使用分:秒格式，例如 00:33、01:24；实际为：%s" % value)
+    return int(match.group(1)) * 60 + int(match.group(2))
 
 
 EMOJI = re.compile(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\u20E3]")
@@ -1485,8 +1527,15 @@ def export_text_plan(plan, out, src_name=None):
             _md_cell(it.get("clip", ""))))
     if not n_clip:
         lines.append("> 当前方案暂无「视频讲解」段：要播讲解视频时，告诉我标题文案、视频路径与想放的时间段。")
-    lines += ["", "---", "", "确认方式：改完文字后回复「文字稿改好了」，我再按这份方案生成关键画面截图；",
-              "截图确认后才渲染视频。"]
+    lines += ["", "## 七、章节划分（分:秒）", "",
+              "> 可改「章节名」和「起始时间」；时间统一用 `分:秒`（如 `00:33`、`01:24`），首章必须从 `00:00` 开始。",
+              "> 截图确认后，只生成一个同时包含字幕花字与章节进度条的视频。", "",
+              "| 序号 | 章节名 | 起始时间（分:秒） |", "|---|---|---|"]
+    for idx, chapter in enumerate(plan["chapters"], 1):
+        lines.append("| %d | %s | %s |" % (
+            idx, _md_cell(chapter["name"]), format_chapter_time(chapter["start"])))
+    lines += ["", "---", "", "确认方式：改完文字和章节后回复「文字稿改好了」，我再按这份方案生成关键画面截图；",
+              "截图确认后只输出一个带字幕花字和章节进度条的预览视频。"]
     with open(out, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     return out
@@ -1512,7 +1561,42 @@ def apply_text_plan(plan, md):
                     items[idx - 1][key] = val
                     changed += 1
     plan["items"] = items
+    chapter_section = "七、章节划分（分:秒）"
+    if "## " + chapter_section in md:
+        rows = _md_rows(md, chapter_section)
+        chapters = plan.get("chapters") or []
+        if len(rows) != len(chapters):
+            raise ValueError("章节表不能新增或删除行；如需改章节数量，请直接修改方案 JSON")
+        updated = []
+        for expected, (idx, cells) in enumerate(rows, 1):
+            if idx != expected or len(cells) != 2:
+                raise ValueError("章节表格式有误：请保留连续序号，以及章节名、起始时间两列")
+            name, time_text = _md_undo(cells[0]), _md_undo(cells[1])
+            start = parse_chapter_time(time_text)
+            old = chapters[idx - 1]
+            if str(old.get("name")) != name:
+                changed += 1
+            if float(old.get("start")) != start:
+                changed += 1
+            updated.append({"name": name, "start": start})
+        plan["chapters"] = updated
     return plan, changed
+
+
+def render_chapter_progress(plan, preview, output):
+    """把临时字幕画面与章节进度条合成到唯一的最终视频。"""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "add_progress_bar.py")
+    with tempfile.TemporaryDirectory(prefix="chapters_") as tmp:
+        chapter_json = os.path.join(tmp, "chapters.json")
+        with open(chapter_json, "w", encoding="utf-8") as f:
+            json.dump(plan["chapters"], f, ensure_ascii=False, indent=2)
+        p = subprocess.run([
+            sys.executable, script, "--input", preview, "--chapters", "@" + chapter_json,
+            "--output", output,
+        ], capture_output=True, text=True)
+    if p.returncode != 0:
+        raise RuntimeError("章节进度条渲染失败，未生成最终视频：\n" + (p.stderr or p.stdout)[-3000:])
+    return output
 
 
 def main():
@@ -1538,6 +1622,10 @@ def main():
         plan = json.load(open(a.plan, encoding="utf-8"))
     except json.JSONDecodeError as e:
         sys.exit("plan.json 格式有误（第 %d 行第 %d 列）：%s" % (e.lineno, e.colno, e.msg))
+    try:
+        validate_chapters(plan)
+    except ValueError as e:
+        sys.exit(str(e))
     if a.text_plan:
         out = os.path.abspath(a.text_plan)
         export_text_plan(plan, out, os.path.basename(a.plan))
@@ -1545,7 +1633,11 @@ def main():
         return
     if a.apply_text:
         md = open(a.apply_text, encoding="utf-8").read()
-        plan, n = apply_text_plan(plan, md)
+        try:
+            plan, n = apply_text_plan(plan, md)
+            validate_chapters(plan)
+        except ValueError as e:
+            sys.exit(str(e))
         out = os.path.abspath(a.out_plan or a.plan)
         with open(out, "w", encoding="utf-8") as f:
             json.dump(plan, f, ensure_ascii=False, indent=2)
@@ -1562,17 +1654,22 @@ def main():
         sys.exit("找不到视频: " + src)
     exe = get_ffmpeg()
     duration, W, H, has_audio = probe(exe, src)
+    try:
+        validate_chapters(plan, duration)
+    except ValueError as e:
+        sys.exit(str(e))
     items = sorted(plan["items"], key=lambda i: i["start"])
     cs = caption_style(plan)
     print("口播字幕样式（固定）: %s 字重，字号 %.0f，字色 %s，圆角底条 %s %d%%（全片统一，不随背景或单句改变）" % (
         cs["font"], float(cs["size"]), cs["text_color"], cs["box_color"], round(cs["box_alpha"] * 100)))
 
     base = os.path.splitext(os.path.basename(src))[0]
-    output = os.path.abspath(a.output) if a.output else os.path.join(os.getcwd(), base + "_字幕预览.mp4")
+    output = os.path.abspath(a.output) if a.output else os.path.join(os.getcwd(), base + "_字幕预览_章节进度条.mp4")
     if output == src:
         sys.exit("输出路径不能与原片相同，原片始终保留")
 
     work = tempfile.mkdtemp(prefix="editplan_")
+    preview = os.path.join(work, "subtitle_preview.mp4")
     ass_path = os.path.join(work, "sub.ass")
     with open(ass_path, "w", encoding="utf-8") as f:
         f.write(build_ass(plan, W, H))
@@ -1665,13 +1762,19 @@ def main():
         maps = ["-map", "[v]"] + (["-map", "0:a?"] if has_audio else [])
     cmd += ["-filter_complex", chain] + maps + ["-c:v", "libx264", "-crf", "18", "-preset", "fast",
                                              "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-                                             "-movflags", "+faststart", output]
+                                             "-movflags", "+faststart", preview]
     p = subprocess.run(cmd, capture_output=True, text=True)
-    shutil.rmtree(work, ignore_errors=True)
     if p.returncode != 0:
+        shutil.rmtree(work, ignore_errors=True)
         sys.exit("ffmpeg 渲染失败:\n" + p.stderr[-3000:])
+    try:
+        render_chapter_progress(plan, preview, output)
+    except RuntimeError as e:
+        shutil.rmtree(work, ignore_errors=True)
+        sys.exit(str(e))
+    shutil.rmtree(work, ignore_errors=True)
 
-    print("已输出: %s  (%dx%d, %.1fs)" % (output, W, H, duration))
+    print("已输出: %s  (%dx%d, %.1fs，字幕花字＋章节进度条）" % (output, W, H, duration))
     print("%-13s %-14s %-8s %-12s %-7s %-8s %-14s %s" % (
         "时间", "样式", "字体", "字幕动效", "位置", "字色", "音效", "文案"))
     for it in items:
