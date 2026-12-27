@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.DS_Store
+*.mp4
+*.mov
+*.wav
+_探片/
+关键画面/
+文案方案.md

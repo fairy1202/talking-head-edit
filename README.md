@@ -1,0 +1,206 @@
+# talking-head-edit
+
+> 口播视频剪辑技能包（Agent Skill）：把口播 / 知识分享 / 个人观点类视频，按锁定的 **14 个命名样式** 输出剪辑方案、`.md` 文案稿、关键画面截图与预览样片，并支持给成片叠加固定风格的章节进度条。
+
+这是一个可被 AI Agent（WorkBuddy 等支持 `SKILL.md` 技能约定的工具）直接调用的剪辑技能。它固化了以下约定：
+
+- **样式白名单**：9 个文字样式 + 5 个联动画面效果 = 14 个命名样式。文字样式与画面处理一一绑定、不可拆分；方案里写任何外观字段都会直接报错。
+- **硬性流程**：探片 → 转写 → 写方案 JSON → 先出 `.md` 文案稿等用户改字 → 回写方案 → 出关键画面截图等用户确认 → 确认后才渲染视频。
+- **素材层**：`居中图片`（叠加一张图片）、`显示md文档`（文档窗口内匀速滚动）、`视频讲解`（满屏卡片内播放讲解视频）。
+- **后期叠加**：`加章节进度` → 顶部半透明章节进度条 + 卡通头像游标。
+
+---
+
+## 样式表（14 个命名样式）
+
+### 9 个文字样式
+
+| 文字样式 | 适用句子 | 联动画面效果 |
+|---|---|---|
+| **固定口播条** | 每一句口播 | 无（卡片段自动避让） |
+| **编号说明卡** | 一个主题 + 2–5 条并列解释 | 主体右置 + 切场左→右推进转场 |
+| **说明文字** | 长句解释、分步骤、总结句 | 压暗衬字（多行自动分列人物两侧） |
+| **上下分行标题** | 章节、分层、概念标题 | 压暗衬字 |
+| **大字强调** | 左右各一组短字的概括 | 缩幅底色带（原画面压暗 45% + 中央叠一层当前画面） |
+| **结尾** | 结尾大字（如「谢谢观看」） | 圆形居中像 |
+| **居中图片** | 重点展示一张图片 | 压暗衬字 + 图片素材层 |
+| **显示md文档** | 播放一段 `.md` 提示词 | 文档窗口（80% 宽圆角卡片 + 右上圆形人物小窗 + 正文匀速滚动） |
+| **视频讲解** | 播放一段讲解视频 | 文档窗口（满屏白纸面 + 顶部标题栏 + 右上圆形人物小窗） |
+
+### 5 个联动画面效果（不能单独调用）
+
+`缩幅底色带`、`主体右置`、`压暗衬字`、`圆形居中像`、`文档窗口`
+
+每个效果都由对应文字样式自动生成，`video_fx` 必须留空。完整参数、锁定预设与取样来源见 [`references/style_whitelist.md`](references/style_whitelist.md)。
+
+---
+
+## 目录结构
+
+```text
+talking-head-edit/
+├── SKILL.md                              # 技能说明：工作流程、14 个样式表、禁止事项
+├── README.md
+├── assets/
+│   ├── caption_style_reference.png       # 「固定口播条」参考截图
+│   └── cartoon-avatar.png                # 章节进度条默认卡通游标
+├── references/
+│   ├── style_whitelist.md                # 14 个样式参数速查
+│   ├── chapter_progress.md               # 章节进度条固定样式与头像定制
+│   └── chapter_progress_migration.md     # 已有旧进度条成片的迁移方法
+└── scripts/
+    ├── analyze_video.py                  # 探片：时长/画幅/亮度/主色/缩略图
+    ├── render_preview.py                 # 方案校验、文案稿、截图与预览渲染
+    └── add_progress_bar.py               # 章节进度条叠加
+```
+
+---
+
+## 安装
+
+把本目录放到技能目录即可（个人级或项目级二选一）：
+
+```bash
+# 个人级（所有项目可用）
+git clone https://github.com/fairy1202/talking-head-edit.git ~/.workbuddy/skills/talking-head-edit
+
+# 或项目级
+git clone https://github.com/fairy1202/talking-head-edit.git <你的项目>/.workbuddy/skills/talking-head-edit
+```
+
+依赖：
+
+```bash
+python3 -m pip install numpy pillow imageio-ffmpeg
+```
+
+- 需要 Python 3.9+；`ffmpeg` 优先使用 `imageio-ffmpeg` 自带的版本。
+- 字体与字号按 **macOS**（苹方、冬青黑体、宋体、楷体等）校准，Windows / Linux 已配字体回退，但字形与排版效果可能略有差异。
+
+---
+
+## 快速开始
+
+以下命令中的 `<skill-dir>` 指本仓库所在目录。
+
+### 1. 探片
+
+```bash
+python3 <skill-dir>/scripts/analyze_video.py --input "/绝对路径/视频.mp4"
+```
+
+输出 `<视频名>_探片/analysis.json`、`contact.jpg` 与分段亮度信息，用来确认时长、画幅、人物位置和背景明暗。
+
+### 2. 转写
+
+用你常用的转写工具拿到逐句文稿与时间点（例如 WorkBuddy 的 `AudioTranscribe`，或剪映 / SRT）。
+
+### 3. 写方案 JSON
+
+只写内容字段，不写任何外观参数：
+
+```json
+{
+  "video": "/绝对路径/视频.mp4",
+  "items": [
+    {"start": 0.0, "end": 2.5, "style": "固定口播条", "text": "现在的 Agent 产品越来越多"},
+    {"start": 2.5, "end": 6.1, "style": "编号说明卡",
+     "text": "记忆层做了什么\n规矩、偏好、背景写成文件\n每次对话启动时自动加载",
+     "item_starts": [3.0, 4.4], "sfx": "鼠标单击"},
+    {"start": 26.8, "end": 29.6, "style": "大字强调", "text": "记 做\n连 造", "sfx": "叮"},
+    {"start": 40.0, "end": 43.5, "style": "居中图片", "text": "看这张架构图",
+     "image": "/绝对路径/架构图.png"},
+    {"start": 44.0, "end": 52.0, "style": "显示md文档", "text": "播放这份提示词",
+     "md": "/绝对路径/prompt.md"},
+    {"start": 52.0, "end": 60.0, "style": "视频讲解", "text": "看这段讲解",
+     "title": "顶部标题文案", "clip": "/绝对路径/讲解视频.mp4"}
+  ]
+}
+```
+
+### 4. 先出 `.md` 文案稿（给用户改字）
+
+```bash
+python3 <skill-dir>/scripts/render_preview.py --plan plan.json --text-plan "文案方案.md"
+```
+
+导出样式表 + 每段文本 + 口播文稿 + 图片 / 文档 / 视频素材小节。此步骤不生成图片也不生成视频。
+
+### 5. 用户改完文字稿后回写
+
+```bash
+python3 <skill-dir>/scripts/render_preview.py --plan plan.json --apply-text "文案方案.md"
+```
+
+`说明文字` 里细体 / 粗体用 `|` 分隔，换行写 `<br>`。
+
+### 6. 出关键画面截图（等用户确认）
+
+```bash
+python3 <skill-dir>/scripts/render_preview.py --plan plan.json --stills "关键画面"
+# 指定时间点
+python3 <skill-dir>/scripts/render_preview.py --plan plan.json --stills "关键画面" --stills-times "3.0,27.8,67.8"
+```
+
+输出每个样式段「文字已全部出现」的代表帧与拼图 `contact.jpg`。此步骤只出图，不修改视频。
+
+### 7. 用户确认后渲染预览片
+
+```bash
+python3 <skill-dir>/scripts/render_preview.py --plan plan.json
+```
+
+默认在当前目录生成 `<视频名>_字幕预览.mp4`，原片不改动，同时打印执行表（样式名 / 时间 / 文案 / 音效）。
+
+### 8. 加章节进度条（可选）
+
+```bash
+python3 <skill-dir>/scripts/add_progress_bar.py \
+  --input "/绝对路径/成片或视频.mp4" \
+  --chapters "背景:0,大语言模型:30.79,AI工作流:82.90,结尾:309.95"
+```
+
+固定风格：顶部 72px 白色半透明条、已播区间压暗、分段竖线、当前章高亮、卡通头像游标、自动编号。参数与头像定制见 [`references/chapter_progress.md`](references/chapter_progress.md)。
+
+---
+
+## 命令行速查
+
+`render_preview.py`
+
+| 参数 | 作用 |
+|---|---|
+| `--plan <json>` | 方案文件（必填） |
+| `--text-plan <md>` | 导出 `.md` 文案方案 |
+| `--apply-text <md>` | 把改好的文案方案写回 JSON |
+| `--out-plan <json>` | `--apply-text` 的输出方案路径 |
+| `--stills <dir>` | 只出关键画面截图 |
+| `--stills-times "1.0,2.5"` | 指定截图时间点 |
+| `--output <mp4>` | 指定成片输出路径 |
+| `--no-sfx` / `--sfx-volume <x>` | 关闭音效 / 调整音效音量（默认 0.6） |
+| `--allow-legacy` | 仅用于重渲染旧方案，新方案不要用 |
+
+`analyze_video.py`：`--input <mp4>`（必填）、`--every <秒>`（抽帧间隔，默认 2）、`--out <dir>`
+
+`add_progress_bar.py`：`--input <mp4>`、`--chapters "名称:秒,..."` 或 `@chapters.json`（必填）、`--output <mp4>`、`--avatar <png>`、`--font <ttf>`、`--played-color <color@alpha>`、`--position top|bottom`、`--no-numbering`
+
+---
+
+## 规则要点
+
+- **禁止字段**：`kind`、`font`、`anim`、`text_color`、`box_color`、`box_alpha`、`size`、`letter_spacing`、`panel_style`、`image_scale`、`doc`、`doc_h`、`pip` 等任何外观参数；`video_fx` 必须为空。
+- **允许字段**：`style`、`start`、`end`、`text`、`sfx`、`item_starts`，以及 `pos`、`x`、`y`、`circle_x`、`circle_y`；素材字段 `image`（居中图片）、`md`（显示md文档）、`title` / `clip`（视频讲解）；顶层例外 `"caption_style": {"box_alpha": 0.3}`。
+- **素材段不与其他花字重叠**：`居中图片`、`显示md文档`、`视频讲解` 段内不要叠加其它文字样式。
+- **音效**：只配在花字出现的那一下，可用剪映音效名或 `pop`、`ding`、`click`、`shutter`、`whoosh`、`page`、`bubble`、`hit`、`spring`、`type`。
+- **预览 ≠ 成片**：预览用系统字体与合成占位音效，联动画面效果由脚本裁切 / 合成；正式成片按脚本打印的执行表在剪映里完成（详见 `SKILL.md` 第 9 节）。
+
+---
+
+## 说明
+
+- 仓库不包含任何示例视频、人物截图或成片素材，仅包含技能定义、脚本文档与两张小尺寸参考素材。
+- 当前未附带开源许可协议，默认保留所有权利；如需指定许可，请在 GitHub 仓库中添加 `LICENSE` 文件。
+
+---
+
+更多细节与完整工作流请直接阅读 [`SKILL.md`](SKILL.md)。
