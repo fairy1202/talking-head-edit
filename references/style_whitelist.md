@@ -1,6 +1,8 @@
-# 锁定样式速查（9 组联动，14 个命名）
+# 锁定样式速查（质感风格包：9 组联动，14 个命名）
 
-用户于 2026-12-26 确认，2026-12-27 统一改样式名与两处底色：以后上传的视频，画面、文字与动效只能使用这套联动样式；**样式与画面处理绑定，不可拆分**。参数写在 `scripts/render_preview.py` 的 `TEXT_STYLES`、`FX_STYLES` 里，由 `expand_plan` 自动展开、`validate_plan` 强制校验。
+用户于 2026-12-26 确认，2026-12-27 统一改样式名与两处底色，同日把这套样式打包命名为 **质感**；另一套撕纸风格包命名为 **撕纸感**（规格见 `references/style_packs.md`）。生成视频前先确认选哪套，两套不混搭。
+
+本文件是「质感」风格包的参数速查：画面、文字与动效只能使用这套联动样式；**样式与画面处理绑定，不可拆分**。参数写在 `scripts/render_preview.py` 的 `TEXT_STYLES`、`FX_STYLES` 里，由 `expand_plan` 自动展开、`validate_plan` 强制校验。入场/出场动画由所选风格包在 `PACK_ANIM` 中统一锁定（见 `style_packs.md` §5），方案 JSON 不开放动画字段；结尾段允许只入场不出场。
 
 ## 联动关系
 
@@ -22,12 +24,12 @@
 
 | 样式名 | 生成条目 | 固定参数 |
 |---|---|---|
-| 固定口播条 | `kind=caption` | `CAPTION_STYLE`：`#FFFFFF` regular、字号 56、底条 `#1E1C18` 18%、高 1.65 倍字高、内边距 0.55、圆角 0.12、无动画；极亮时整片 `box_alpha=0.3` |
+| 固定口播条 | `kind=caption` | `CAPTION_STYLE`：`#FFFFFF` regular、字号 56、底条 `#1E1C18` 18%、高 1.65 倍字高、内边距 0.55、圆角 0.12、无动画；极亮时整片 `box_alpha=0.3`。**撕纸感**：不用圆角底条，改为白字＋柔和深色投影（独立一层）＋文字下方 20px 暖白撕纸细线（宽=文字宽+左右各 24px，四边轻撕边，随文字 80/120ms 淡变），`box_alpha` 不适用，详见 `style_packs.md` §4 |
 | 编号说明卡 | `kind=panel`, `panel_style=numbered` | `panel_color=#F1E6D8`（米白）, `text_color=#2A2F4C`（深藏青）, `panel_width=0.36`, `item_anim=slide_up`, `gap=0.10`；**卡片上下留白 4%、右上与右下圆角（r=0.045H），右下偏移 12px 的浅灰 `#A9A69C` 模糊阴影（47% 透明、`blur10`）增加立体感**；**标题与要点整块垂直居中**（按要点条数由 `gap*(n+0.25)+em` 反推首行 y，方案写 `y` 时才覆盖微调）；**首行粗体标题无编号（52），其余要点细体 ①②③ 逐条出现（46）**，`item_starts` 按要点顺序对应；切到本卡时卡片底色、阴影与首行标题以 `\move` 从左侧推入（距离 `卡宽+24px`，时长同推进窗口），要点自身仍按 `slide_up` |
 | 说明文字 | `kind=emphasis` | `text_color=#F7EBCB`，无卡片；小圆点＋前半细体、后半特黑体（`\|` 分隔），`y=0.28`、`gap=0.15`、`size=1.0`。**1 行单侧（默认左侧 x=0.05、可用宽 0.36）；2 行及以上自动双侧分列**：偶数行左列 x=0.05、奇数行右列 x=0.65，两列均左对齐、单侧可用宽 0.27，同侧按序向下排，按 `item_starts` 逐条上滑。`pos` 可写 `both` 强制双侧，或 `left`/`right`/`center` 强制单侧；`y` 调首行高度 |
 | 上下分行标题 | `kind=title2` | `small=40`, `big=76`, `text_color=#F6EBC7`, `anim=grow` |
 | 大字强调 | 两条 `kind=key` | `font=heavy`, `anim=grow`, `text_color=#FFFFFF`, `text_alpha=0.5`（50% 透明）, `outline_color=#9A9A96`, `outline=1.6`（灰细描边）, `size=2.89`, `y=0.5`，左 `x=0.19/pos=left`、右 `x=0.81/pos=right` |
-| 结尾 | `kind=key` | `font=heavy`, `anim=grow`, `text_color=#FFFFFF`, `text_alpha=0.5`（50% 透明）, `outline_color=#9A9A96`, `outline=1.6`（灰细描边）, `size=1.615`, `x=0.5`, `y=0.085`, `letter_spacing=60`；压在米白 `#F1E6D8` 底色上 |
+| 结尾 | `kind=key` | `font=heavy`, `anim=grow`, `text_color=#FFFFFF`, `text_alpha=0.5`（50% 透明）, `outline_color=#9A9A96`, `outline=1.6`（灰细描边）, `size=1.615`, `x=0.5`, `y=0.085`, `letter_spacing=60`；压在米白 `#F1E6D8` 底色上。**撕纸感**：满屏米白撕纸底，字改深藏青 `#2A2F4C` 不透明、无描边 |
 | 居中图片 | `kind=image` | `image_scale=0.60`, `image_max_h=0.72`；**不生成 ASS 文字**（`text` 只作标注），唯一图片素材字段 `image`（绝对路径、文件必须存在，同一路径多段自动 `split` 复用一路输入）；图片按原亮度居中叠加，主画面 `dim=0.6` 压暗 |
 | 显示md文档 | `kind=mddoc` | 不生成普通花字：`md` 指定的 .md 文本用 `F_mono`（等宽）＋行号绘制，`\clip` 固定视窗、`\move` 整段匀速上移；标题栏只显示文件名（无 `[MD]` 徽章，圆角＋更浅细边框＋上部左侧圆角阴影＋矮标题栏）；`text` 只作方案标注；深藏青 `#2A2F4C` 字，行高 27（1080p 基准） |
 | 视频讲解 | `kind=videodoc` | 不生成普通花字：`title` 用 `F_regular` 画在标题栏（深藏青 `#2A2F4C`，自动缩字号适配圆窗左侧可用宽）；`clip` 作为额外 `-i` 输入（同一路径多段复用一路），按 contain 缩放到内容区并居中后由 ffmpeg `overlay` 叠在满屏纸面上、圆窗之下，段落外不显示；`text` 只作方案标注；满屏几何、标题栏、圆窗、留白均为锁定预设 |

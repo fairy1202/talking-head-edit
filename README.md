@@ -1,13 +1,14 @@
 # talking-head-edit
 
-> 口播视频剪辑技能包（Agent Skill）：把口播 / 知识分享 / 个人观点类视频，按锁定的 **14 个命名样式** 输出剪辑方案、`.md` 文案稿、关键画面截图与预览样片，并支持给成片叠加固定风格的章节进度条。
+> 口播视频剪辑技能包（Agent Skill）：把口播 / 知识分享 / 个人观点类视频，按锁定的 **14 个命名样式** 输出剪辑方案、`.md` 文案稿、关键画面截图与预览样片，并支持给成片叠加固定风格的章节进度条。提供两套用户锁定的风格包：**质感**（原 14 样式）与 **撕纸感**（撕纸进度条 + 九类撕纸画面样式），出片前二选一。
 
 这是一个可被 AI Agent（WorkBuddy 等支持 `SKILL.md` 技能约定的工具）直接调用的剪辑技能。它固化了以下约定：
 
 - **样式白名单**：9 个文字样式 + 5 个联动画面效果 = 14 个命名样式。文字样式与画面处理一一绑定、不可拆分；方案里写任何外观字段都会直接报错。
+- **风格包**：`--style-pack 质感|撕纸感`（默认质感）。两套包的样式名、文案内容与镜头节奏规则一致，只有视觉表面不同；选定后不混搭、不拆改、不另造样式。
 - **硬性流程**：探片 → 转写 → 写方案 JSON → 先出 `.md` 文案稿等用户改字 → 回写方案 → 出关键画面截图等用户确认 → 确认后才渲染视频。
 - **素材层**：`居中图片`（叠加一张图片）、`显示md文档`（文档窗口内匀速滚动）、`视频讲解`（满屏卡片内播放讲解视频）。
-- **后期叠加**：`加章节进度` → 顶部半透明章节进度条 + 卡通头像游标。
+- **后期叠加**：`加章节进度` → 顶部章节进度条 + 卡通头像游标（质感为半透明条，撕纸感为下缘毛边的撕纸带）。
 
 ---
 
@@ -35,23 +36,38 @@
 
 ---
 
+## 两套风格包
+
+同一套样式名与流程，两种视觉表面，出片前二选一（`--style-pack 质感|撕纸感`，默认质感）：
+
+| 风格包 | 内容 |
+|---|---|
+| **质感** | 原有全部锁定预设：14 个命名样式（9 文字 + 5 联动效果）＋ 72px 磨砂章节进度条，不套任何撕纸元素 |
+| **撕纸感** | 撕纸章节进度条（116px、上齐平仅下缘毛边）＋ 九类撕纸画面样式：编号说明卡左齐平/右撕边米白纸片、说明文字暖白便签纸条（深藏青字）、上下分行标题撕纸横线、大字强调左右撕边亮画幅、结尾满屏米白纸底＋深色「谢谢观看」、居中图片拍立得纸衬、显示md文档/视频讲解满屏纸底＋撕边窗口（视频讲解无标题栏）、固定口播条白字＋下方暖白撕纸细线 |
+
+两套包的文字内容、镜头节奏、圆形取景（脸居中、露肩膀背景）与素材层规则一致；每个样式的纸面几何、入场/出场动画节奏与「质感」的差异见 [`references/style_packs.md`](references/style_packs.md)。两套包默认输出文件名不同，同一目录分别渲染不会互相覆盖。
+
+---
+
 ## 目录结构
 
 ```text
 talking-head-edit/
-├── SKILL.md                              # 技能说明：工作流程、14 个样式表、禁止事项
+├── SKILL.md                              # 技能说明：工作流程、风格包选择、14 个样式表、禁止事项
 ├── README.md
 ├── assets/
 │   ├── caption_style_reference.png       # 「固定口播条」参考截图
 │   └── cartoon-avatar.png                # 章节进度条默认卡通游标
 ├── references/
 │   ├── style_whitelist.md                # 14 个样式参数速查
+│   ├── style_packs.md                    # 质感 / 撕纸感两套风格包规格、几何与动画规范
 │   ├── chapter_progress.md               # 章节进度条固定样式与头像定制
 │   └── chapter_progress_migration.md     # 已有旧进度条成片的迁移方法
 └── scripts/
     ├── analyze_video.py                  # 探片：时长/画幅/亮度/主色/缩略图
-    ├── render_preview.py                 # 方案校验、文案稿、截图与预览渲染
-    └── add_progress_bar.py               # 章节进度条叠加
+    ├── render_preview.py                 # 方案校验、文案稿、截图与预览渲染（含 --style-pack）
+    ├── add_progress_bar.py               # 章节进度条叠加（统一入口，按 --style-pack 分流）
+    └── add_torn_progress_bar.py          # 撕纸感章节进度条实现
 ```
 
 ---
@@ -81,7 +97,7 @@ python3 -m pip install numpy pillow imageio-ffmpeg
 
 ## 快速开始
 
-以下命令中的 `<skill-dir>` 指本仓库所在目录。
+以下命令中的 `<skill-dir>` 指本仓库所在目录。`--style-pack 质感|撕纸感` 可加在文案稿、截图与渲染命令上（默认 `质感`），先定风格包再出片。
 
 ### 1. 探片
 
@@ -152,20 +168,26 @@ python3 <skill-dir>/scripts/render_preview.py --plan plan.json --stills "关键�
 ### 7. 用户确认后只渲染一个合并视频
 
 ```bash
-python3 <skill-dir>/scripts/render_preview.py --plan plan.json
+python3 <skill-dir>/scripts/render_preview.py --plan plan.json --style-pack 撕纸感
 ```
 
-默认在当前目录只生成 `<视频名>_字幕预览_章节进度条.mp4`，字幕、花字、音效与章节进度条合在同一视频中。中间字幕版自动清理，原片不改动，同时打印执行表（样式名 / 时间 / 文案 / 音效）。
+默认在当前目录只生成一个合并视频：质感为 `<视频名>_字幕预览.mp4`，撕纸感为 `<视频名>_撕纸感字幕预览.mp4`，字幕、花字、音效与章节进度条合在同一视频中。中间字幕版自动清理，原片不改动，同时打印执行表（样式名 / 时间 / 文案 / 音效）。
 
 ### 8. 给已有视频单独补加章节进度条（可选）
 
 ```bash
+# 质感（默认）：顶部 72px 白色半透明磨砂条
 python3 <skill-dir>/scripts/add_progress_bar.py \
+  --input "/绝对路径/成片或视频.mp4" \
+  --chapters "背景:0,大语言模型:30.79,AI工作流:82.90,结尾:309.95"
+
+# 撕纸感：116px 撕纸带（上齐平、下缘毛边）＋圆点黑线进度＋头像游标
+python3 <skill-dir>/scripts/add_progress_bar.py --style-pack 撕纸感 \
   --input "/绝对路径/成片或视频.mp4" \
   --chapters "背景:0,大语言模型:30.79,AI工作流:82.90,结尾:309.95"
 ```
 
-固定风格：顶部 72px 白色半透明条、已播区间压暗、分段竖线、当前章高亮、卡通头像游标、自动编号。参数与头像定制见 [`references/chapter_progress.md`](references/chapter_progress.md)。
+质感为顶部 72px 白色半透明条、已播区间压暗、分段竖线、当前章高亮、卡通头像游标、自动编号；撕纸感为 116px 暖白撕纸带、圆点黑线进度轨、当前章白胶囊、头像游标。参数与头像定制见 [`references/chapter_progress.md`](references/chapter_progress.md)，撕纸规格见 [`references/style_packs.md`](references/style_packs.md)。
 
 ---
 
@@ -176,6 +198,7 @@ python3 <skill-dir>/scripts/add_progress_bar.py \
 | 参数 | 作用 |
 |---|---|
 | `--plan <json>` | 方案文件（必填） |
+| `--style-pack 质感\|撕纸感` | 风格包（默认 `质感`）；撕纸感输出 `<原名>_撕纸感字幕预览.mp4` |
 | `--text-plan <md>` | 导出 `.md` 文案方案 |
 | `--apply-text <md>` | 把改好的文案方案写回 JSON |
 | `--out-plan <json>` | `--apply-text` 的输出方案路径 |
@@ -187,12 +210,13 @@ python3 <skill-dir>/scripts/add_progress_bar.py \
 
 `analyze_video.py`：`--input <mp4>`（必填）、`--every <秒>`（抽帧间隔，默认 2）、`--out <dir>`
 
-`add_progress_bar.py`：`--input <mp4>`、`--chapters "名称:秒,..."` 或 `@chapters.json`（必填）、`--output <mp4>`、`--avatar <png>`、`--font <ttf>`、`--played-color <color@alpha>`、`--position top|bottom`、`--no-numbering`
+`add_progress_bar.py`：`--input <mp4>`、`--chapters "名称:秒,..."` 或 `@chapters.json`（必填）、`--style-pack 质感|撕纸感`、`--output <mp4>`、`--avatar <png>`、`--font <ttf>`、`--played-color <color@alpha>`（仅质感）、`--position top|bottom`（仅质感）、`--no-numbering`
 
 ---
 
 ## 规则要点
 
+- **风格包走命令行**：`--style-pack 质感|撕纸感` 是命令行选项，不写进方案 JSON；方案里仍只写内容字段，两套包共用同一份方案。
 - **禁止字段**：`kind`、`font`、`anim`、`text_color`、`box_color`、`box_alpha`、`size`、`letter_spacing`、`panel_style`、`image_scale`、`doc`、`doc_h`、`pip` 等任何外观参数；`video_fx` 必须为空。
 - **允许字段**：`style`、`start`、`end`、`text`、`sfx`、`item_starts`，以及 `pos`、`x`、`y`、`circle_x`、`circle_y`；素材字段 `image`（居中图片）、`md`（显示md文档）、`title` / `clip`（视频讲解）；顶层必须有 `chapters`（仅 `name` / `start`），例外 `"caption_style": {"box_alpha": 0.3}`。
 - **素材段不与其他花字重叠**：`居中图片`、`显示md文档`、`视频讲解` 段内不要叠加其它文字样式。

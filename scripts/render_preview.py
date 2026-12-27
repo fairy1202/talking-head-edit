@@ -10,7 +10,6 @@
 plan.json 结构（新方案只允许写 style 名字，不写字体/颜色/动画等外观字段）：
 {
   "video": "原片路径",
-  "chapters": [{"name": "开头", "start": 0}, {"name": "第一章", "start": 30}, {"name": "结尾", "start": 300}],
   "items": [
     {"start": 1.0, "end": 3.2, "style": "固定口播条", "text": "这一句只出口播字幕"},
     {"start": 3.2, "end": 6.1, "style": "编号说明卡", "text": "主题\\n要点一\\n要点二",
@@ -31,6 +30,7 @@ plan.json 结构（新方案只允许写 style 名字，不写字体/颜色/动�
   上下分行标题   → 压暗衬字（dim 0.6）
   大字强调       → 缩幅底色带（inset 0.80 / 原画面压暗 0.45 / 严格居中叠一层当前画面），白字 50% 透明＋灰色细描边
   结尾           → 圆形居中像（circle 0.62 / #F1E6D8 / circle_dim 0.78，圆顶低于顶部大字）；白字 50% 透明＋灰色细描边
+                   （撕纸感：满屏米白撕纸底＋深藏青字 #2A2F4C，无描边）
   居中图片       → 压暗衬字（dim 0.6）＋图片素材层：图片等比缩到 60% 画幅宽（高不过 0.72H）严格居中叠加，
                    主画面压暗衬托；方案里写 image（图片绝对路径），text 只作方案标注、不烧成字幕
   显示md文档     → 文档窗口（doc 0.80 / doc_h 0.76 / doc_y 0.10 / #F1E6D8 / pip 0.14）：米白满屏底、
@@ -48,14 +48,15 @@ plan.json 结构（新方案只允许写 style 名字，不写字体/颜色/动�
 画面处理一律由文字样式自动生成，video_fx 必须留空。
 除 start/end/text/sfx/item_starts/pos/x/y/circle_x/circle_y 和素材字段 image / md / clip / title 外，
 任何自定义外观或动效字段都会在 validate_plan 中报错，确保新视频只能按这套联动样式剪辑。重渲染旧方案时加 --allow-legacy。
-口播字幕固定为白色常规黑体、无描边投影、字号 56、18% 半透明深色圆角底条，逐句直切无动画；
-仅极亮背景可在顶层写 "caption_style": {"box_alpha": 0.3} 把底条提到 30%。
-成片默认写到当前工作目录下的 <视频名>_字幕预览_章节进度条.mp4，字幕花字与进度条合在同一视频中；
-中间字幕版只放在临时目录，成功后自动清理。文案方案中的章节时间统一显示为分:秒。原片始终保留，不覆盖。
+口播字幕固定为白色常规黑体、字号 56，逐句直切无动画；质感风格包为 18% 半透明深色圆角底条
+（仅极亮背景可在顶层写 "caption_style": {"box_alpha": 0.3} 把底条提到 30%）；
+撕纸感风格包去掉圆角底条，改为白字＋柔和深色投影，文字下方叠一条 20px 暖白撕纸细线（宽=文字宽+48px）。
+成片默认写到当前工作目录下的 <视频名>_字幕预览.mp4。原片始终保留，不覆盖。
 """
 import argparse
 import glob
 import json
+import math
 import os
 import re
 import shutil
@@ -65,7 +66,7 @@ import tempfile
 import wave
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 FONTS = {
     "darwin": {"heavy": ("PingFang SC", -1), "light": ("Hiragino Sans GB", 0),
@@ -126,6 +127,54 @@ DEFAULT_COLOR = {"panel": "#3B352A", "title2": "#F6EBC7", "dlist": "#F6EBC7", "e
                  "tag": "#FFFFFF", "list": "#FFFFFF", "card": "#7A4032", "videodoc": "#2A2F4C"}
 DEFAULT_BOX = {"caption": ("#1E1C18", 0.18), "tag": ("#1E1C18", 1.0), "card": ("#E8D2AE", 1.0)}
 ANIMS = ("none", "fade", "slide_up", "slide_down", "slide_left", "slide_right", "grow", "pop", "type")
+
+# ---------- 两套风格包各自锁定的入场/出场动画参数（方案 JSON 不开放动画字段） ----------
+# 质感：克制的淡入淡出＋轻微位移/缩放，保留编号说明卡的推进转场；
+# 撕纸感：统一淡变基础上加纸面轻落/揭开与中央画幅轻微展开；结尾段只入场不出场。
+STYLE_PACKS = ("质感", "撕纸感")
+PACK_ANIM = {
+    "质感": {
+        "caption_fade": (80, 120),        # 口播条文字与圆角底条同步
+        "item_fade": (140, 180),          # 说明文字、编号要点逐条
+        "item_slide": 24,                 # 上滑像素
+        "grow_from": 88,                  # 放大类起始百分比（替代 0→100 硬弹）
+        "grow_in": 260, "grow_out": 200,
+        "key_fade": (120, 200),           # 大字强调、结尾
+        "panel_fade": (120, 200),         # 编号说明卡卡片/标题
+        "title_fade": (250, 200),         # 上下分行标题
+        "md_fade": (260, 220),            # 显示md文档文件名与正文
+        "videodoc_fade": (280, 220),      # 视频讲解标题
+        "fx_in": 250, "fx_out": 220,      # 联动画面层淡入淡出
+        "fx_shift_y": 0,                  # 画面层轻落位移
+        "fx_zoom": 1.0,                   # 中央画幅展开起点
+        "pip_delay": 0,                   # 圆窗延迟淡入
+        "shift_ease": 0.25,               # 主体右置缓入/缓出
+    },
+    "撕纸感": {
+        "caption_fade": (80, 120),
+        "item_fade": (140, 180),
+        "item_slide": 24,
+        "grow_from": 92,
+        "grow_in": 280, "grow_out": 220,
+        "key_fade": (140, 220),
+        "panel_fade": (140, 220),
+        "title_fade": (260, 200),
+        "md_fade": (320, 240),
+        "videodoc_fade": (320, 240),
+        "fx_in": 300, "fx_out": 240,
+        "fx_shift_y": 14,                 # 纸面自上而下轻落/揭开
+        "fx_zoom": 0.96,                  # 中央亮画幅轻微展开
+        "pip_delay": 100,                 # 圆窗比纸面晚 100ms 淡入
+        "shift_ease": 0.30,
+    },
+}
+DEFAULT_ANIM = PACK_ANIM["质感"]
+
+
+def fade_tag(anim, pair, no_out=False):
+    """生成 ASS 淡入淡出标签；结尾段按约定只入场不出场。"""
+    fi, fo = pair
+    return "\\fad(%d,%d)" % (fi, 0 if no_out else fo)
 
 # ---------- 样式白名单：用户锁定的 14 个命名样式，新视频只能用这些，不能另造 ----------
 # 方案 4「显示md文档」/「视频讲解」：文档卡片窗口 + 右上圆形人物小窗
@@ -325,46 +374,6 @@ def validate_plan(plan):
             errs.append("第 %d 段画面处理（%s）的参数不符合锁定预设" % (k + 1, name))
     if errs:
         raise ValueError("样式不符合锁定的 14 个命名样式：\n  - " + "\n  - ".join(errs))
-
-
-def validate_chapters(plan, duration=None):
-    """章节是方案内容而非文字样式：首章从 0 开始，时间严格递增。"""
-    chapters = plan.get("chapters")
-    if not isinstance(chapters, list) or not chapters:
-        raise ValueError("方案必须包含非空顶层 chapters：[{\"name\": \"开头\", \"start\": 0}, ...]")
-    previous = -1.0
-    for i, chapter in enumerate(chapters, 1):
-        if not isinstance(chapter, dict) or set(chapter) != {"name", "start"}:
-            raise ValueError("第 %d 个章节只能包含 name 和 start 两个字段" % i)
-        name = str(chapter.get("name") or "").strip()
-        if not name:
-            raise ValueError("第 %d 个章节名不能为空" % i)
-        try:
-            start = float(chapter["start"])
-        except (TypeError, ValueError):
-            raise ValueError("第 %d 个章节 start 必须是数值秒数" % i)
-        if start < 0 or (i == 1 and start != 0):
-            raise ValueError("章节时间不能为负数，且首章必须从 0 秒开始")
-        if start <= previous:
-            raise ValueError("章节 start 必须按时间严格递增")
-        if duration is not None and start >= duration:
-            raise ValueError("第 %d 个章节起点 %.3f 超出视频时长 %.3f" % (i, start, duration))
-        previous = start
-
-
-def format_chapter_time(seconds):
-    """方案给用户看的统一分:秒格式；JSON 内仍保留数值秒数。"""
-    total = int(round(float(seconds)))
-    return "%02d:%02d" % (total // 60, total % 60)
-
-
-def parse_chapter_time(text):
-    """把用户填写的分:秒写回数值秒数。"""
-    value = str(text).strip()
-    match = re.fullmatch(r"(\d+):([0-5]\d)", value)
-    if not match:
-        raise ValueError("章节起始时间必须使用分:秒格式，例如 00:33、01:24；实际为：%s" % value)
-    return int(match.group(1)) * 60 + int(match.group(2))
 
 
 EMOJI = re.compile(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\u20E3]")
@@ -582,21 +591,25 @@ def panel_item_times(it):
 
 
 # ---------- ASS 字幕 ----------
-def slide_tags(anim, x, y, s, an):
+def slide_tags(anim, x, y, s, an, a=None):
+    a = a or DEFAULT_ANIM
     dx, dy = {"slide_up": (0, 90), "slide_down": (0, -90), "slide_left": (150, 0), "slide_right": (-150, 0)}[anim]
-    return "\\an%d\\move(%.0f,%.0f,%.0f,%.0f,0,350)\\fad(80,0)" % (an, x + dx * s, y + dy * s, x, y)
+    return "\\an%d\\move(%.0f,%.0f,%.0f,%.0f,0,350)%s" % (
+        an, x + dx * s, y + dy * s, x, y, fade_tag(a, a["item_fade"]))
 
 
-def scale_tags(anim):
+def scale_tags(anim, a=None):
+    a = a or DEFAULT_ANIM
+    g = a["grow_from"]
     if anim == "grow":
-        return "\\an5\\fscx0\\fscy0\\t(0,320,\\fscx100\\fscy100)"
+        return "\\an5\\fscx%d\\fscy%d\\t(0,%d,\\fscx100\\fscy100)" % (g, g, a["grow_in"])
     if anim == "pop":
-        return ("\\an5\\fscx0\\fscy0\\t(0,170,\\fscx114\\fscy114)\\t(170,300,\\fscx95\\fscy95)"
-                "\\t(300,400,\\fscx100\\fscy100)")
+        return ("\\an5\\fscx%d\\fscy%d\\t(0,170,\\fscx114\\fscy114)\\t(170,300,\\fscx95\\fscy95)"
+                "\\t(300,400,\\fscx100\\fscy100)" % (g, g))
     return None
 
 
-def panel_lines(it, text, W, H, s, fonts):
+def panel_lines(it, text, W, H, s, fonts, a=None, torn=False):
     """面板绘制：「编号说明卡」用米白圆角卡片（首行粗体标题＋圈数字要点，见下方 numbered 分支）；
     其余分支仅用于 --allow-legacy 兼容 14 样式锁定前的旧方案。"""
     rows = text.split("\\N")
@@ -608,23 +621,26 @@ def panel_lines(it, text, W, H, s, fonts):
     color = ass_color(it.get("text_color") or DEFAULT_COLOR["panel"])
     start, end = float(it["start"]), float(it["end"])
     anim = it.get("anim", "none")
+    a = a or DEFAULT_ANIM
     out = []
 
     # 底色块：编号说明卡是米白圆角浮起卡片（右上、右下圆角＋右下浅灰柔和阴影），
     # 其余面板沿用整块矩形。阴影与卡片同形状，仅向右下偏移并加模糊，层级低于文字。
     if it.get("panel_style") == "numbered":
-        cy0, ch, rad = 0.04 * H, 0.92 * H, 0.045 * H
-        dx, dy = 12 * s, 12 * s
-        shape = right_rounded_panel(pw, ch, rad)
-        # 切到编号说明卡时整张卡片与画面同步从左到右推入（与 video_fx 的推进窗口同一时长）
         pd_ms = int(round(min(0.45, max(0.2, (end - start) * 0.4)) * 1000))
-        out.append("Dialogue: -2,%s,%s,F_kai,,0,0,0,,{\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,%d)\\p1\\bord0\\shad0"
-                   "\\blur10\\1c%s\\1a&H78&}%s{\\p0}" % (
-                       ass_time(start), ass_time(end), x0 - pw - 24 * s + dx, cy0 + dy, x0 + dx, cy0 + dy, pd_ms,
-                       ass_color("#A9A69C"), shape))
-        out.append("Dialogue: -1,%s,%s,F_kai,,0,0,0,,{\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,%d)\\p1\\bord0\\shad0"
-                   "\\1c%s}%s{\\p0}" % (
-                       ass_time(start), ass_time(end), x0 - pw - 24 * s, cy0, x0, cy0, pd_ms, ass_color(fill), shape))
+        pf = fade_tag(a, a["panel_fade"])
+        if not torn:
+            cy0, ch, rad = 0.04 * H, 0.92 * H, 0.045 * H
+            dx, dy = 12 * s, 12 * s
+            shape = right_rounded_panel(pw, ch, rad)
+            # 切到编号说明卡时整张卡片与画面同步从左到右推入（与 video_fx 的推进窗口同一时长）
+            out.append("Dialogue: -2,%s,%s,F_kai,,0,0,0,,{\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,%d)%s\\p1\\bord0\\shad0"
+                       "\\blur10\\1c%s\\1a&H78&}%s{\\p0}" % (
+                           ass_time(start), ass_time(end), x0 - pw - 24 * s + dx, cy0 + dy, x0 + dx, cy0 + dy, pd_ms,
+                           pf, ass_color("#A9A69C"), shape))
+            out.append("Dialogue: -1,%s,%s,F_kai,,0,0,0,,{\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,%d)%s\\p1\\bord0\\shad0"
+                       "\\1c%s}%s{\\p0}" % (
+                           ass_time(start), ass_time(end), x0 - pw - 24 * s, cy0, x0, cy0, pd_ms, pf, ass_color(fill), shape))
     else:
         shape = "m 0 0 l %.0f 0 l %.0f %.0f l 0 %.0f" % (pw, pw, H, H)
         pos = "\\an7\\pos(%.0f,0)" % x0
@@ -632,8 +648,7 @@ def panel_lines(it, text, W, H, s, fonts):
             pos = "\\an7\\move(%.0f,0,%.0f,0,0,350)" % (x0 - pw, x0)
         elif anim == "slide_right":
             pos = "\\an7\\move(%.0f,0,%.0f,0,0,350)" % (x0 + pw, x0)
-        elif anim == "fade":
-            pos += "\\fad(300,0)"
+        pos += fade_tag(a, a["panel_fade"])
         out.append("Dialogue: 0,%s,%s,F_kai,,0,0,0,,{%s\\p1\\bord0\\shad0\\c%s}%s{\\p0}" % (
             ass_time(start), ass_time(end), pos, ass_color(fill), shape))
 
@@ -652,8 +667,9 @@ def panel_lines(it, text, W, H, s, fonts):
         block_h = gap * (len(body) + 0.25) + em
         y0 = (H - block_h) / 2.0 if "y" not in it else float(it["y"]) * H
         title_em = min(float(it.get("size", 1)) * 52 * s, (inner - 8 * s) / max(1, len(rows[0]) + 0.6))
-        out.append("Dialogue: 1,%s,%s,F_heavy,,0,0,0,,{\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,%d)\\fs%.0f\\bord0\\shad0\\1c%s}%s" % (
-            ass_time(start), ass_time(end), x0 + pad - pw - 24 * s, y0, x0 + pad, y0, pd_ms, title_em, num_color, rows[0]))
+        out.append("Dialogue: 1,%s,%s,F_heavy,,0,0,0,,{\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,%d)%s\\fs%.0f\\bord0\\shad0\\1c%s}%s" % (
+            ass_time(start), ass_time(end), x0 + pad - pw - 24 * s, y0, x0 + pad, y0, pd_ms,
+            fade_tag(a, a["panel_fade"]), title_em, num_color, rows[0]))
         circles = "①②③④⑤⑥⑦⑧⑨⑩"
         _, times = panel_item_times(it)
         for k, row in enumerate(body):
@@ -663,9 +679,10 @@ def panel_lines(it, text, W, H, s, fonts):
             i_pos = "\\an7\\pos(%.0f,%.0f)" % (x0 + pad, y)
             i_anim = it.get("item_anim", "slide_up")
             if i_anim == "slide_up":
-                i_pos = "\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,300)" % (x0 + pad, y + 24 * s, x0 + pad, y)
-            elif i_anim != "none":
-                i_pos += "\\fad(220,0)"
+                i_pos = "\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,300)" % (
+                    x0 + pad, y + a["item_slide"] * s, x0 + pad, y)
+            if i_anim != "none":
+                i_pos += fade_tag(a, a["item_fade"])
             out.append("Dialogue: 1,%s,%s,F_%s,,0,0,0,,{%s\\fs%.0f\\bord0\\shad0\\1c%s}%s%s" % (
                 ass_time(t), ass_time(end), num_font, i_pos, em, num_color, tag, row))
         return out
@@ -675,7 +692,7 @@ def panel_lines(it, text, W, H, s, fonts):
     t_font = it.get("title_font") or "kai"
     t_size = min(SIZE["panel_title"] * s, inner / max(1, len(title))) * float(it.get("size", 1.0))
     t_y = float(it.get("y", 0.22)) * H
-    t_pos = "\\an7\\pos(%.0f,%.0f)\\fad(250,0)" % (x0 + pad, t_y)
+    t_pos = "\\an7\\pos(%.0f,%.0f)%s" % (x0 + pad, t_y, fade_tag(a, a["title_fade"]))
     out.append("Dialogue: 1,%s,%s,F_%s,,0,0,0,,{%s\\fs%.0f\\bord0\\shad0\\1c%s}%s" % (
         ass_time(start), ass_time(end), t_font, t_pos, t_size, color, title))
 
@@ -689,9 +706,9 @@ def panel_lines(it, text, W, H, s, fonts):
         y = t_y + float(it.get("first_gap", 0.2)) * H + gap * k
         i_pos = "\\an7\\pos(%.0f,%.0f)" % (x0 + pad, y)
         if i_anim == "slide_up":
-            i_pos = "\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,300)" % (x0 + pad, y + 30 * s, x0 + pad, y)
-        elif i_anim != "none":
-            i_pos += "\\fad(220,0)"
+            i_pos = "\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,300)" % (x0 + pad, y + a["item_slide"] * s, x0 + pad, y)
+        if i_anim != "none":
+            i_pos += fade_tag(a, a["item_fade"])
         bullet = it.get("bullet", "□ ")
         body = "{\\u1}%s" % row
         out.append("Dialogue: 1,%s,%s,F_%s,,0,0,0,,{%s\\fs%.0f\\bord0\\shad0\\1c%s}%s%s" % (
@@ -761,8 +778,9 @@ def real_font_size(em, font, platform):
     return em * SIZE_FACTOR.get(platform, {}).get(font, 1.0)
 
 
-def two_line_title(it, text, W, H, s, platform, color):
+def two_line_title(it, text, W, H, s, platform, color, a=None):
     """两行标题：上面一行小字说明（细体），下面一行大字（特黑体），左对齐，放在人物一侧。"""
+    a = a or DEFAULT_ANIM
     rows = text.split("\\N")
     small = float(it.get("small", 36)) * s * float(it.get("size", 1.0))
     big = float(it.get("big", 66)) * s * float(it.get("size", 1.0))
@@ -773,16 +791,22 @@ def two_line_title(it, text, W, H, s, platform, color):
     out = []
     if len(rows) > 1:
         y1 = y - big / 2 - 10 * s - small / 2
-        out.append("Dialogue: 1,%s,%s,F_light,,0,0,0,,{\\an%d\\pos(%.0f,%.0f)\\fs%.0f\\bord0\\shad0\\1c%s\\fad(300,0)}%s" % (
-            start, end, an, x, y1, real_font_size(small, "light", platform), color, rows[0]))
+        out.append("Dialogue: 1,%s,%s,F_light,,0,0,0,,{\\an%d\\pos(%.0f,%.0f)\\fs%.0f\\bord0\\shad0\\1c%s%s}%s" % (
+            start, end, an, x, y1, real_font_size(small, "light", platform), color,
+            fade_tag(a, a["title_fade"]), rows[0]))
     y2 = y + (small / 2 + 10 * s if len(rows) > 1 else 0)
-    grow = "\\fscx0\\fscy0\\t(0,320,\\fscx100\\fscy100)" if it.get("anim", "grow") == "grow" else "\\fad(250,0)"
+    if it.get("anim", "grow") == "grow":
+        g = a["grow_from"]
+        grow = "\\fscx%d\\fscy%d\\t(0,%d,\\fscx100\\fscy100)%s" % (
+            g, g, a["grow_in"], fade_tag(a, a["key_fade"]))
+    else:
+        grow = fade_tag(a, a["title_fade"])
     out.append("Dialogue: 1,%s,%s,F_heavy,,0,0,0,,{\\an%d\\pos(%.0f,%.0f)\\fs%.0f\\bord0\\shad0\\1c%s%s}%s" % (
         start, end, an, x, y2, real_font_size(big, "heavy", platform), color, grow, rows[-1]))
     return out
 
 
-def dot_list(it, text, W, H, s, platform, color):
+def dot_list(it, text, W, H, s, platform, color, a=None):
     """旧方案兼容（--allow-legacy）：带圆点的粗体清单，每行前一个小圆点，逐行出现、左对齐。"""
     rows = text.split("\\N")
     em = float(it.get("big", 54)) * s * float(it.get("size", 1.0))
@@ -796,17 +820,14 @@ def dot_list(it, text, W, H, s, platform, color):
     for k, (t, row) in enumerate(zip(times, rows)):
         y = y0 + 1.7 * em * k
         for dx, part in ((0, "•"), (0.9 * em, row)):
-            out.append("Dialogue: 1,%s,%s,F_heavy,,0,0,0,,{\\an4\\pos(%.0f,%.0f)\\fs%.0f\\bord0\\shad0\\1c%s\\fad(200,0)}%s" % (
-                ass_time(t), ass_time(end), x + dx, y, real_font_size(em, "heavy", platform), color, part))
+            out.append("Dialogue: 1,%s,%s,F_heavy,,0,0,0,,{\\an4\\pos(%.0f,%.0f)\\fs%.0f\\bord0\\shad0\\1c%s%s}%s" % (
+                ass_time(t), ass_time(end), x + dx, y, real_font_size(em, "heavy", platform), color,
+                fade_tag(a or DEFAULT_ANIM, (a or DEFAULT_ANIM)["item_fade"]), part))
     return out
 
 
-def emphasis_lines(it, text, W, H, s, platform, color):
-    """说明文字：小圆点＋前半细体、后半粗体的米白长句解释说明，无卡片底色。
-    只有 1 行时按画面留白放单侧（默认左侧，pos 可写 left/right/center）；
-    2 行及以上自动分列人物两侧：偶数行在左、奇数行在右，同侧依次向下排、按口播逐条出现。
-    pos 也可显式写 both 强制双侧，或写 left/right/center 强制单侧；配压暗衬字，人物不移动。
-    """
+def emphasis_layout(it, text, W, H, s, platform):
+    """说明文字每行的落点、字号与出现时间（两套风格包共用；撕纸感据此生成便签纸条）。"""
     rows = text.split("\\N")
     pos = it.get("pos") or ("both" if len(rows) > 1 else "left")
     both = pos == "both"
@@ -818,7 +839,6 @@ def emphasis_lines(it, text, W, H, s, platform, color):
         em *= avail / longest
     gap = float(it.get("gap", 0.15)) * H
     y0 = float(it.get("y", 0.28)) * H
-    dot = it.get("bullet", "· ")
     start, end = float(it["start"]), float(it["end"])
     _, times = panel_item_times(it)
     out = []
@@ -834,19 +854,115 @@ def emphasis_lines(it, text, W, H, s, platform, color):
                 0.95 * W if side == "right" else (0.5 * W if side == "center" else 0.05 * W))
         t = start if k == 0 else times[k - 1]
         y = y0 + gap * (k // 2 if both else k)
-        i_pos = "\\an%d\\pos(%.0f,%.0f)" % (an, x, y)
+        out.append({"k": k, "row": row, "an": an, "x": x, "y": y, "t": t, "side": side})
+    return out, pos, em, start, end
+
+
+def emphasis_lines(it, text, W, H, s, platform, color, a=None, torn=False):
+    """说明文字：小圆点＋前半细体、后半粗体的长句解释说明，无卡片底色。
+    只有 1 行时按画面留白放单侧（默认左侧，pos 可写 left/right/center）；
+    2 行及以上自动分列人物两侧：偶数行在左、奇数行在右，同侧依次向下排、按口播逐条出现。
+    pos 也可显式写 both 强制双侧，或写 left/right/center 强制单侧；配压暗衬字，人物不移动。
+    撕纸感：每行文字换成深藏青 #2A2F4C，垫一张独立暖白撕纸便签条（纸条由 torn_paper_layers 生成）。
+    """
+    a = a or DEFAULT_ANIM
+    if torn:
+        color = ass_color(TORN_INK_HEX)
+    infos, pos, em, start, end = emphasis_layout(it, text, W, H, s, platform)
+    dot = it.get("bullet", "· ")
+    out = []
+    for info in infos:
+        k, row = info["k"], info["row"]
+        x, y = info["x"], info["y"]
+        i_pos = "\\an%d\\pos(%.0f,%.0f)" % (info["an"], x, y)
         if it.get("item_anim", "slide_up") == "slide_up":
-            i_pos = "\\an%d\\move(%.0f,%.0f,%.0f,%.0f,0,300)" % (an, x, y + 24 * s, x, y)
-        else:
-            i_pos += "\\fad(220,0)"
+            i_pos = "\\an%d\\move(%.0f,%.0f,%.0f,%.0f,0,300)" % (
+                info["an"], x, y + a["item_slide"] * s, x, y)
+        i_pos += fade_tag(a, a["item_fade"])
         soft, sep, strong = row.partition("|")
         if not sep:
             soft, strong = "", row
         head = "{\\fs%.0f}%s{\\fs%.0f}%s" % (em * 0.8, dot, em, soft)
         tail = ("{\\rF_heavy\\fs%.0f\\bord0\\shad0\\1c%s}%s" % (em, color, strong)) if strong else ""
         out.append("Dialogue: 1,%s,%s,F_light,,0,0,0,,{%s\\fs%.0f\\bord0\\shad0\\1c%s}%s%s" % (
-            ass_time(t), ass_time(end), i_pos, em, color, head, tail))
+            ass_time(info["t"]), ass_time(end), i_pos, em, color, head, tail))
     return out
+
+
+def caption_geometry(it, plan, W, H, s, platform):
+    """固定口播条的落点与字号（ASS 文字与撕纸细线共用同一套结果，保证线跟字走）。
+    返回 (an, x, y, size, text)：size 为真实字高（未乘 SIZE_FACTOR）。"""
+    cs = caption_style(plan)
+    text = clean(it.get("text") or "")
+    size = float(cs["size"]) * s
+    an = 8 if it.get("pos") == "top" else 5
+    x = float(it["x"]) * W if "x" in it else W / 2
+    y = float(it["y"]) * H if "y" in it else (170 * s if an == 8 else H - 150 * s)
+    if an == 8:
+        y += 0.7 * size
+    # 画面上有面板时，口播字幕默认挪到面板之外的画面上，并缩小到放得下为止
+    ordered = sorted(plan.get("items") or [], key=lambda i: i["start"])
+    panels = [p for p in ordered if p.get("kind") == "panel"]
+    start, end = float(it["start"]), float(it["end"])
+    over = [p for p in panels if p is not it and float(p["start"]) < end and float(p["end"]) > start]
+    if over and "x" not in it and it.get("panel_caption", True):
+        pw = float(over[0].get("panel_width", 0.44)) * W
+        x = pw + (W - pw) / 2 if over[0].get("panel_side", "left") == "left" else (W - pw) / 2
+        avail = W - pw - 70 * s
+        # 放不下时按比例缩小：文字加两侧底条内边距，并在面板旁留出一段间距
+        tw, pad = text_width(text, size, cs["font"], platform), float(cs["pad_x"]) * size
+        if tw + 2 * pad + 40 * s > avail:
+            size = size * (avail - 40 * s) / (tw + 2 * pad)
+    return an, x, y, size, text
+
+
+def torn_caption_line_rect(x, y, em, text, s, platform, font="regular"):
+    """撕纸感·固定口播条 L1：文字下方细撕纸线的矩形 (sx, sy, w, h)。"""
+    tw = text_width(text, em, font, platform)
+    w = max(2, int(round(tw + 2 * TORN_CAPTION_LINE_PAD * s)))
+    h = max(2, int(round(TORN_CAPTION_LINE_H * s)))
+    sx = int(round(x - w / 2.0))
+    sy = int(round(y + em / 2.0 + TORN_CAPTION_LINE_GAP * s))
+    return sx, sy, w, h
+
+
+def torn_note_rect(info, em, s, platform, dot="· "):
+    """撕纸感·说明文字 A：一行文字的便签纸条矩形 (x, y, w, h)，左右各留 TORN_NOTE_PAD。"""
+    soft, sep, strong = info["row"].partition("|")
+    if not sep:
+        soft, strong = "", info["row"]
+    tw = (text_width(dot, em * 0.8, "light", platform)
+          + text_width(soft, em, "light", platform)
+          + text_width(strong, em, "heavy", platform))
+    px = TORN_NOTE_PAD * s
+    w = max(2, int(round(tw + 2 * px)))
+    h = max(2, int(round(em * TORN_NOTE_H + 16 * s)))
+    # 按文字锚点对齐纸条：an7 左对齐、an8 居中、an9 右对齐
+    if info["an"] == 8:
+        sx = int(round(info["x"] - w / 2.0))
+    elif info["an"] == 9:
+        sx = int(round(info["x"] - w + px))
+    else:
+        sx = int(round(info["x"] - px))
+    sy = int(round(info["y"] - (h - em) / 2.0 + 4 * s))
+    return sx, sy, w, h
+
+
+def torn_title_line_rect(it, text, W, H, s, platform):
+    """撕纸感·上下分行标题 C：标题下方细撕纸横带的矩形 (x, y, w, h)。"""
+    rows = text.split("\\N")
+    small = float(it.get("small", 36)) * s * float(it.get("size", 1.0))
+    big = float(it.get("big", 66)) * s * float(it.get("size", 1.0))
+    left = it.get("pos", "left") == "left"
+    x = float(it.get("x", 0.045 if left else 0.955)) * W
+    y = float(it.get("y", 0.5)) * H
+    y2 = y + (small / 2 + 10 * s if len(rows) > 1 else 0)
+    tw = text_width(rows[-1], big, "heavy", platform)
+    w = max(int(round(tw + 160 * s)), int(round(480 * s)))
+    h = max(2, int(round(TORN_TITLE_LINE_H * s)))
+    sx = int(round(x - 8 * s)) if left else int(round(x - w + 8 * s))
+    sy = int(round(y2 + big / 2 + 40 * s))
+    return sx, sy, w, h
 
 
 def push_windows(plan):
@@ -864,20 +980,26 @@ def push_windows(plan):
     return pushes
 
 
-def image_layers(plan, offset, W, H):
+def image_layers(plan, offset, W, H, framed=None):
     """图片素材层：返回 (叠加段列表, 去重后的图片路径列表)。
 
     每个「居中图片」段落把图片作为额外 -i 输入（同一路径复用一路），
     等比缩到 image_scale*W 宽、不超过 image_max_h*H 高，严格居中叠加在段落时间窗内。
+    framed：撕纸感下由 torn_framed_images 预合成的「撕纸纸衬＋图片」PNG 映射
+    （原图绝对路径 → (合成图路径, 宽, 高)），有映射时直接用合成图与合成尺寸。
     """
     out, paths = [], []
     for it in sorted(plan.get("items") or [], key=lambda i: float(i.get("start", 0))):
         if it.get("kind") != "image" or not it.get("image"):
             continue
         p = os.path.abspath(it["image"])
-        if p not in paths:
-            paths.append(p)
-        idx = offset + paths.index(p)
+        src = framed[p][0] if (framed and p in framed) else p
+        if src not in paths:
+            paths.append(src)
+        idx = offset + paths.index(src)
+        if framed and p in framed:
+            out.append((idx, float(it["start"]), float(it["end"]), framed[p][1], framed[p][2]))
+            continue
         iw0, ih0 = Image.open(p).size
         w = W * float(it.get("image_scale", 0.60))
         h = ih0 * (w / iw0)
@@ -930,14 +1052,357 @@ def video_clips(plan, offset, W, H):
     return out, paths
 
 
-def video_fx_chain(plan, W, H, img_offset=2, clips=None):
+# ---------- 撕纸感风格包：纸面几何与毛边纹理（1920×1080 基准，按高度等比缩放） ----------
+TORN_PAPER = (247, 244, 238)   # 暖白纸 #F7F4EE
+TORN_CREAM = (241, 230, 216)   # 米白纸 #F1E6D8
+# 撕纸感专用几何（与 references/style_packs.md §2–4 及定稿预览图逐项对齐）
+TORN_DOC_BOX = (192, 148, 1728, 929)       # 显示md文档：左/右/下缘撕边、顶边直
+TORN_DOC_TITLE_H = 74                      # 矮标题栏高度
+TORN_VDOC_BOX = (60, 132, 1800, 948)       # 视频讲解纸照片：仅左右缘撕边、上下齐平
+TORN_PIP_DOC = (1536, 660, 269)            # 显示md文档右下圆窗（x, y, 直径）
+TORN_PIP_VDOC = (1560, 680, 269)           # 视频讲解右下圆窗
+TORN_ENDING_CIRCLE = (960, 573, 640)       # 结尾居中圆头像（cx, cy, 直径）
+TORN_FACE_VIEW = 820                       # 圆形人物统一取景边长
+TORN_FACE_CENTER = (805, 470)              # 圆形人物统一人脸中心
+# 撕纸感·说明文字 A（便签纸条）：每行一张暖白撕纸小纸条，左右撕边、贴合文字
+TORN_INK = (42, 47, 76)                    # 纸面上的深藏青字 #2A2F4C
+TORN_INK_HEX = "#2A2F4C"
+TORN_NOTE_PAD = 42                         # 便签纸条左右留白（1080p 基准）
+TORN_NOTE_H = 1.9                          # 便签纸条高 = 字号 × 1.9 + 16
+# 撕纸感·上下分行标题 C（撕纸横线）：标题下方一条细撕纸横带
+TORN_TITLE_LINE_H = 28                     # 横带高度（1080p 基准）
+# 撕纸感·居中图片 A（拍立得纸衬）：图片贴在四边撕边的暖白纸上
+TORN_IMG_MARGINS = (40, 40, 40, 76)        # 左 / 右 / 上 / 下 留白（1080p 基准）
+TORN_IMG_TOP_SAFE = 130                    # 纸衬顶边不压进顶部进度条（1080p 基准）
+# 撕纸感·固定口播条 L1（撕纸细线）：白字保持＋文字下方一条暖白撕纸细线，不铺整条底条
+TORN_CAPTION_LINE_H = 20                   # 细线高度（1080p 基准）
+TORN_CAPTION_LINE_PAD = 24                 # 细线左右各留白（1080p 基准）
+TORN_CAPTION_LINE_GAP = 5                  # 细线顶边距文字视觉底边（1080p 基准）
+TORN_CAPTION_LINE_AMP = 0.5                # 细线撕边幅度（常规纸条为 1.0）
+TORN_CAPTION_SHADOW_A = 150                # 白字柔和深色投影透明度（0–255）
+
+
+def _torn_noise(h, w, scale, amp, seed):
+    r = np.random.default_rng(seed)
+    small = r.normal(0, 1, (max(2, h // scale), max(2, w // scale))).astype(np.float32)
+    img = Image.fromarray(((small + 3) / 6 * 255).clip(0, 255).astype(np.uint8))
+    img = img.resize((w, h), Image.Resampling.BICUBIC)
+    return (np.array(img, dtype=np.float32) / 255.0 - 0.5) * 2 * amp
+
+
+def _torn_edge(length, base, seed=0, amp=1.0, sign=1):
+    r = np.random.default_rng(seed)
+    x = np.arange(length, dtype=np.float64)
+    y = np.full(length, base, dtype=np.float64)
+    for freq, a in [(1.7, 5.0), (4.3, 3.2), (11.0, 2.0), (29.0, 1.0)]:
+        y += a * amp * np.sin(2 * math.pi * freq * x / max(1, length) + r.uniform(0, 2 * math.pi))
+    fine = np.convolve(r.normal(0, 1.0, length), np.array([0.25, 0.5, 0.25]), mode="same")
+    y += fine * 1.7 * amp
+    spikes = r.choice([-1, 0, 1], size=length, p=[0.009, 0.982, 0.009])
+    y += sign * spikes * r.uniform(2.0, 4.0, length) * amp
+    return y
+
+
+def _torn_surface(w, h, base=TORN_PAPER, seed=1):
+    """暖白纸纹理：纸浆颗粒＋柔和折痕。"""
+    r = np.random.default_rng(seed + 900)
+    yy, xx = np.mgrid[0:h, 0:w]
+    arr = np.zeros((h, w, 3), dtype=np.float32)
+    arr[..., 0], arr[..., 1], arr[..., 2] = base
+    grain = r.normal(0, 1.7, (h, w)).astype(np.float32)
+    pulp = (_torn_noise(h, w, 18, 2.6, seed + 11) + _torn_noise(h, w, 60, 4.6, seed + 22)
+            + _torn_noise(h, w, 160, 3.4, seed + 33))
+    warp = _torn_noise(h, w, 90, 6.0, seed + 44)
+    cr = _torn_noise(h, w, 70, 5.2, seed + 55) * np.cos((xx * 0.004 + yy * 0.012) + warp * 0.25)
+    arr += (grain + pulp + cr)[..., None]
+    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGB")
+
+
+def _torn_patch(w, h, edges, base, seed, pad=16, amp=1.0):
+    """生成带指定撕边的 RGBA 纸片，返回 (含 pad 的纸片, pad)。amp 控制毛边幅度。"""
+    ph, pw = h + 2 * pad, w + 2 * pad
+    yy, xx = np.mgrid[0:ph, 0:pw]
+    left = np.zeros(ph) if "left" not in edges else _torn_edge(ph, pad, seed + 1, amp=amp, sign=1)
+    right = np.full(pw, pw - 1) if "right" not in edges else _torn_edge(ph, pw - 1 - pad, seed + 2, amp=amp, sign=-1)
+    top = np.zeros(pw) if "top" not in edges else _torn_edge(pw, pad, seed + 3, amp=amp, sign=1)
+    bot = np.full(pw, ph - 1) if "bottom" not in edges else _torn_edge(pw, ph - 1 - pad, seed + 4, amp=amp, sign=-1)
+    # 未撕的边对齐到「预期矩形」的边界（patch 的 pad 处），避免纸面整体外扩 pad 像素：
+    # 如显示md文档顶边应正好在 y=148、视频讲解纸照片顶边应正好在 y=132。
+    L = left[yy] if "left" in edges else pad
+    R = right[yy] if "right" in edges else pad + w - 1
+    T = top[xx] if "top" in edges else pad
+    B = bot[xx] if "bottom" in edges else pad + h - 1
+    alpha = np.where((xx >= L) & (xx <= R) & (yy >= T) & (yy <= B), 1.0, 0.0)
+    edge_d = np.minimum.reduce([
+        np.where("left" in edges, np.clip((xx - L) / 14, 0, 1), 1),
+        np.where("right" in edges, np.clip((R - xx) / 14, 0, 1), 1),
+        np.where("top" in edges, np.clip((yy - T) / 14, 0, 1), 1),
+        np.where("bottom" in edges, np.clip((B - yy) / 14, 0, 1), 1)])
+    tex = np.array(_torn_surface(pw, ph, base, seed), dtype=np.float32)
+    tex += (-7.0 * (1 - edge_d))[..., None]
+    patch = Image.fromarray(np.dstack([np.clip(tex, 0, 255), alpha * 255]).astype(np.uint8), "RGBA")
+    r = np.random.default_rng(seed + 77)
+    fib = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+    fd = ImageDraw.Draw(fib)
+    for x in range(0, pw, 2):
+        if "bottom" in edges and r.random() < 0.4:
+            c = int(r.integers(226, 252))
+            fd.line([(x, bot[x]), (x + r.uniform(-2, 2), bot[x] + r.uniform(1, 4))],
+                    fill=(c, c - 3, c - 7, int(r.integers(60, 145))), width=1)
+        if "top" in edges and r.random() < 0.4:
+            c = int(r.integers(226, 252))
+            fd.line([(x, top[x]), (x + r.uniform(-2, 2), top[x] - r.uniform(1, 4))],
+                    fill=(c, c - 3, c - 7, int(r.integers(60, 145))), width=1)
+    for y in range(0, ph, 2):
+        if "right" in edges and r.random() < 0.4:
+            c = int(r.integers(226, 252))
+            fd.line([(right[y], y), (right[y] + r.uniform(1, 4), y + r.uniform(-2, 2))],
+                    fill=(c, c - 3, c - 7, int(r.integers(60, 145))), width=1)
+        if "left" in edges and r.random() < 0.4:
+            c = int(r.integers(226, 252))
+            fd.line([(left[y], y), (left[y] - r.uniform(1, 4), y + r.uniform(-2, 2))],
+                    fill=(c, c - 3, c - 7, int(r.integers(60, 145))), width=1)
+    return Image.alpha_composite(patch, fib), pad
+
+
+def _torn_paste_shadowed(canvas, patch, x, y, shadow=(0, 8, 90)):
+    if shadow:
+        dx, dy, alpha = shadow
+        layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        layer.alpha_composite(patch, (x, y))
+        sh = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        sh.paste(Image.new("RGBA", canvas.size, (28, 22, 15, alpha)), (0, 0), layer.getchannel("A"))
+        sh = sh.filter(ImageFilter.GaussianBlur(10))
+        shifted = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        shifted.alpha_composite(sh, (dx, dy))
+        canvas.alpha_composite(shifted)
+    canvas.alpha_composite(patch, (x, y))
+
+
+def torn_paper_png(kind, W, H, path):
+    """按定稿规格预渲染一段撕纸感的静态纸面 RGBA 覆盖层（全分辨率）。"""
+    s = H / 1080.0
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    pad = max(4, int(round(16 * s)))
+    if kind == "panel_numbered":
+        pw = int(round(float(TEXT_STYLES["编号说明卡"]["panel_width"]) * W / 2) * 2)
+        y0, y1 = int(round(42 * s)), int(round(1038 * s))
+        patch, off = _torn_patch(pw, y1 - y0, {"right"}, TORN_CREAM, 31, pad=pad)
+        _torn_paste_shadowed(canvas, patch, -off, y0 - off,
+                             shadow=(int(round(12 * s)), int(round(10 * s)), 105))
+    elif kind == "emphasis":
+        # 中央 80% 缩幅亮画面左右撕纸毛边＋细白纸衬边；外围压暗 55%，中央留空露出亮画面
+        x0, x1 = int(round(0.10 * W)), int(round(0.90 * W))
+        y0, y1 = int(round(0.10 * H)), int(round(0.90 * H))
+        dark = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        dd = ImageDraw.Draw(dark)
+        dd.rectangle((0, 0, W, y0), fill=(0, 0, 0, 140))
+        dd.rectangle((0, y1, W, H), fill=(0, 0, 0, 140))
+        dd.rectangle((0, y0, x0, y1), fill=(0, 0, 0, 140))
+        dd.rectangle((x1, y0, W, y1), fill=(0, 0, 0, 140))
+        canvas.alpha_composite(dark)
+        bp = max(8, int(round(18 * s)))
+        ew = max(4, int(round(14 * s)))
+        ph, pw = (y1 - y0) + 2 * bp, (x1 - x0) + 2 * bp
+        L = _torn_edge(ph, bp, seed=61, sign=1)
+        R = _torn_edge(ph, pw - 1 - bp, seed=62, sign=-1)
+        yy, xx = np.mgrid[0:ph, 0:pw]
+        tex = np.array(_torn_surface(pw, ph, TORN_PAPER, 73), dtype=np.uint8)
+        left_band = (xx >= L[yy] - ew) & (xx <= bp)
+        right_band = (xx >= pw - 1 - bp) & (xx <= R[yy] + ew)
+        b_alpha = np.where(left_band | right_band, 255, 0).astype(np.uint8)
+        backing = Image.fromarray(np.dstack([tex, b_alpha]), "RGBA")
+        r = np.random.default_rng(74)
+        fd = ImageDraw.Draw(backing)
+        for y in range(4, ph - 4, 3):
+            c = 240
+            if r.random() < 0.35:
+                fd.line([(L[y], y), (L[y] - r.uniform(1, 4), y + r.uniform(-2, 2))],
+                        fill=(c, c - 4, c - 10, 130), width=1)
+            if r.random() < 0.35:
+                fd.line([(R[y], y), (R[y] + r.uniform(1, 4), y + r.uniform(-2, 2))],
+                        fill=(c, c - 4, c - 10, 130), width=1)
+        _torn_paste_shadowed(canvas, backing, x0 - bp, y0 - bp,
+                             shadow=(0, int(round(6 * s)), 70))
+    elif kind == "ending":
+        canvas = _torn_surface(W, H, TORN_CREAM, 82).convert("RGBA")
+    elif kind == "mddoc":
+        canvas = _torn_surface(W, H, TORN_CREAM, 92).convert("RGBA")
+        dx0, dy0, dx1, dy1 = TORN_DOC_BOX
+        dx0, dx1 = int(round(dx0 * W / 1920.0)), int(round(dx1 * W / 1920.0))
+        dy0, dy1 = int(round(dy0 * s)), int(round(dy1 * s))
+        patch, off = _torn_patch(dx1 - dx0, dy1 - dy0, {"left", "right", "bottom"},
+                                 TORN_PAPER, 93, pad=pad)
+        _torn_paste_shadowed(canvas, patch, dx0 - off, dy0 - off,
+                             shadow=(int(round(8 * s)), int(round(10 * s)), 95))
+        tbh = int(round(TORN_DOC_TITLE_H * s))
+        # 标题栏与分隔线按纸片 alpha 裁切，跟随左右撕边，不溢出到纸外
+        tbar = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        td = ImageDraw.Draw(tbar)
+        td.rectangle((dx0, dy0, dx1, dy0 + tbh), fill=(240, 238, 234, 240))
+        td.line((dx0, dy0 + tbh, dx1, dy0 + tbh), fill=(185, 182, 175, 140), width=max(1, int(round(s))))
+        paper_mask = Image.new("L", (W, H), 0)
+        paper_mask.paste(patch.getchannel("A"), (dx0 - off, dy0 - off))
+        ta = np.minimum(np.array(tbar.getchannel("A")), np.array(paper_mask))
+        tbar.putalpha(Image.fromarray(ta.astype(np.uint8)))
+        canvas.alpha_composite(tbar)
+    elif kind == "videodoc":
+        canvas = _torn_surface(W, H, TORN_PAPER, 102).convert("RGBA")
+        px0, py0, pw, ph = TORN_VDOC_BOX
+        px0 = int(round(px0 * W / 1920.0))
+        pw = int(round(pw * W / 1920.0))
+        py0 = int(round(py0 * s))
+        ph = max(2, H - py0)
+        patch, off = _torn_patch(pw, ph, {"left", "right"}, TORN_PAPER, 93, pad=pad)
+        _torn_paste_shadowed(canvas, patch, px0 - off, py0 - off,
+                             shadow=(int(round(8 * s)), int(round(10 * s)), 100))
+    canvas.save(path)
+    return path
+
+
+def _torn_platform():
+    return "darwin" if sys.platform == "darwin" else "win32" if sys.platform.startswith("win") else "linux"
+
+
+def _torn_strip_png(W, H, path, sx, sy, sw, sh, edges, base, seed, shadow, s, amp=1.0):
+    """单张撕纸条（说明文字便签条 / 标题下划横带 / 口播字幕细线）：全画幅 RGBA 覆盖层。"""
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    pad = max(4, int(round(16 * s)))
+    patch, off = _torn_patch(sw, sh, edges, base, seed, pad=pad, amp=amp)
+    _torn_paste_shadowed(canvas, patch, sx - off, sy - off, shadow=shadow)
+    canvas.save(path)
+    return path
+
+
+def torn_paper_layers(plan, W, H, work):
+    """为撕纸感各样式段生成纸面 PNG，返回 [(start, end, kind, path), ...]。"""
+    out = []
+    seen = set()
+    for f in plan.get("video_fx", []):
+        s, e = float(f["start"]), float(f["end"])
+        if f.get("inset"):
+            kind = "emphasis"
+        elif f.get("circle"):
+            kind = "ending"
+        elif f.get("doc"):
+            # 显示md文档窄卡片与视频讲解满屏卡片共用「文档窗口」效果名，按 doc 宽度区分
+            kind = "mddoc" if float(f["doc"]) < 0.95 else "videodoc"
+        elif f.get("shift") and (s, e) not in seen:
+            # 仅编号说明卡段需要左缘齐平、右缘撕边的米白纸片
+            kinds = set((it.get("_style") for it in plan["items"]
+                         if float(it["start"]) == s and float(it["end"]) == e))
+            if "编号说明卡" in kinds:
+                kind = "panel_numbered"
+            else:
+                continue
+        else:
+            continue
+        key = (kind, s, e)
+        if key in seen:
+            continue
+        seen.add(key)
+        path = os.path.join(work, "torn_%s_%d.png" % (kind, len(out)))
+        torn_paper_png(kind, W, H, path)
+        out.append((s, e, kind, path))
+    # 说明文字 A（便签纸条）与上下分行标题 C（撕纸横线）：纸面尺寸由文案决定，按条目逐张生成
+    platform, s = _torn_platform(), H / 1080.0
+    for it in sorted(plan.get("items") or [], key=lambda i: float(i.get("start", 0))):
+        style, kind = it.get("_style"), it.get("kind")
+        text = clean(it.get("text") or "")
+        if not text:
+            continue
+        if style == "固定口播条" and kind == "caption":
+            _, cx, cy, em, ctext = caption_geometry(it, plan, W, H, s, platform)
+            sx, sy, sw, sh = torn_caption_line_rect(cx, cy, em, ctext, s, platform,
+                                                    caption_style(plan)["font"])
+            path = os.path.join(work, "torn_capline_%d.png" % len(out))
+            _torn_strip_png(W, H, path, sx, sy, sw, sh, {"left", "right", "top", "bottom"},
+                            TORN_PAPER, 510, (0, int(round(5 * s)), 95), s,
+                            amp=TORN_CAPTION_LINE_AMP)
+            out.append((float(it["start"]), float(it["end"]), "caption_line", path))
+        elif style == "说明文字" and kind == "emphasis":
+            infos, _, em, start, end = emphasis_layout(it, text, W, H, s, platform)
+            dot = it.get("bullet", "· ")
+            for info in infos:
+                sx, sy, sw, sh = torn_note_rect(info, em, s, platform, dot)
+                path = os.path.join(work, "torn_note_%d.png" % len(out))
+                _torn_strip_png(W, H, path, sx, sy, sw, sh, {"left", "right"}, TORN_PAPER,
+                                210 + 7 * len(out), (0, int(round(7 * s)), 85), s)
+                out.append((info["t"], end, "note_strip", path))
+        elif style == "上下分行标题" and kind == "title2":
+            sx, sy, sw, sh = torn_title_line_rect(it, text, W, H, s, platform)
+            path = os.path.join(work, "torn_titleline_%d.png" % len(out))
+            _torn_strip_png(W, H, path, sx, sy, sw, sh, {"left", "right"}, TORN_PAPER,
+                            333, (0, int(round(6 * s)), 80), s)
+            out.append((float(it["start"]), float(it["end"]), "title_line", path))
+    return out
+
+
+def torn_framed_images(plan, W, H, work):
+    """撕纸感·居中图片 A：图片贴在四边撕边的暖白纸衬上（左/右/上 40、下 76，带投影）。
+    返回 {原图绝对路径: (合成图路径, 宽, 高)}，供 image_layers 直接叠加。"""
+    s = H / 1080.0
+    out = {}
+    for it in sorted(plan.get("items") or [], key=lambda i: float(i.get("start", 0))):
+        if it.get("kind") != "image" or not it.get("image"):
+            continue
+        p = os.path.abspath(it["image"])
+        if p in out:
+            continue
+        iw0, ih0 = Image.open(p).size
+        w = W * float(it.get("image_scale", 0.60))
+        h = ih0 * (w / iw0)
+        # 纸衬总高 = 图片高 + 上 40 + 下 76；顶边不得压进顶部进度条，据此收紧图片高度上限
+        margin_v = (TORN_IMG_MARGINS[2] + TORN_IMG_MARGINS[3]) * s
+        max_h = min(H * float(it.get("image_max_h", 0.72)), H - 2 * TORN_IMG_TOP_SAFE * s - margin_v)
+        if h > max_h:
+            h, w = max_h, iw0 * (max_h / ih0)
+        iw, ih = int(round(w / 2) * 2), int(round(h / 2) * 2)
+        im = Image.open(p).convert("RGB").resize((iw, ih), Image.Resampling.LANCZOS)
+        ml, mr, mt, mb = [int(round(v * s)) for v in TORN_IMG_MARGINS]
+        pw, ph = iw + ml + mr, ih + mt + mb
+        pad = max(4, int(round(16 * s)))
+        patch, off = _torn_patch(pw, ph, {"left", "right", "top", "bottom"}, TORN_PAPER,
+                                 410 + 7 * len(out), pad=pad)
+        sp = int(round(40 * s))  # 画布四周留白，容纳投影
+        canvas = Image.new("RGBA", (pw + 2 * sp, ph + 2 * sp), (0, 0, 0, 0))
+        _torn_paste_shadowed(canvas, patch, sp - off, sp - off,
+                             shadow=(0, int(round(10 * s)), 100))
+        canvas.paste(im, (sp + ml, sp + mt))
+        path = os.path.join(work, "torn_img_%d.png" % len(out))
+        canvas.save(path)
+        out[p] = (path, canvas.size[0], canvas.size[1])
+    return out
+
+
+def _torn_face_ge_eq(dia, s):
+    """圆形透明蒙版表达式（居中于输入块）。"""
+    r = dia / 2.0
+    return "r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(pow(X-%.1f,2)+pow(Y-%.1f,2),%.1f),255,0)'" % (r, r, r * r)
+
+
+def _torn_face_crop(W, H, dia, s, cx_frac=None, cy_frac=None):
+    """以人脸中心裁 TORN_FACE_VIEW 见方，再缩到 dia×dia；cx_frac/cy_frac 可微调取景中心。"""
+    view = int(round(min(TORN_FACE_VIEW * s, W, H) / 2) * 2)
+    cx = W * (float(cx_frac) if cx_frac is not None else TORN_FACE_CENTER[0] / 1920.0)
+    cy = H * (float(cy_frac) if cy_frac is not None else TORN_FACE_CENTER[1] / 1080.0)
+    x0 = min(max(0, int(round(cx - view / 2))), W - view)
+    y0 = min(max(0, int(round(cy - view / 2))), H - view)
+    d = max(2, int(round(dia / 2) * 2))
+    return view, x0, y0, d
+
+
+def video_fx_chain(plan, W, H, img_offset=2, clips=None, a=None, torn=False, papers=None, paper_offset=0,
+                   framed=None):
     """画面处理：shift 整体右移（占画面宽的比例），dim 压暗（保留的亮度比例），
     circle 把人物裁成圆形居中（直径占画面高的比例，四周铺 circle_bg 底色），
     inset 把当前画面等比缩小、在整个画面严格居中（左右与垂直均居中），叠在压暗到 inset_dim 的原画面上（不用底色填充）。
     「居中图片」的图片素材层在压暗等处理之后叠加，图片本身不被压暗。
+    所有画面层用「淡入淡出壳」过渡：只淡叠加层，不淡主画面人物。
 
     返回 (滤镜链, 最后一路的标签)；没有需要处理的时间段时返回 (None, None)。
     """
+    a = a or DEFAULT_ANIM
     shifts, dims, circles, insets, docs = {}, {}, [], [], []
     for f in plan.get("video_fx", []):
         if f.get("shift"):
@@ -952,14 +1417,34 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None):
             docs.append(f)
     # 编号说明卡切场：新画面（人物右置＋卡片）从左侧滑入、旧画面向右推出，从左到右推进转场
     pushes = push_windows(plan)
-    imgs, _ = image_layers(plan, img_offset, W, H)
-    if not shifts and not dims and not circles and not insets and not pushes and not imgs and not docs:
+    imgs, _ = image_layers(plan, img_offset, W, H, framed)
+    if not shifts and not dims and not circles and not insets and not pushes and not imgs and not docs and not papers:
         return None, None
-
-    def span(lst):
-        return "+".join("between(t,%.3f,%.3f)" % (float(f["start"]), float(f["end"])) for f in lst)
+    if torn:
+        circles, insets, docs = [], [], []
 
     chain, last, n = "", "0:v", 0
+
+    def soft_window(from_label, eff_chain, s, e, no_out=False, fin=None, fout=None):
+        """给一段画面效果包淡入淡出壳：主链分直通路，效果路整体 alpha 渐入渐出后叠加。
+        eff_chain 以 [efN] 为输入、以 [evN] 输出。"""
+        nonlocal chain, n
+        idx = n
+        fin = a["fx_in"] / 1000.0 if fin is None else fin
+        fout = a["fx_out"] / 1000.0 if fout is None else fout
+        d = max(0.02, e - s)
+        # 只把段内帧送进 RGBA 淡变，避免全片逐帧转换拖慢渲染
+        fade = (f"trim=start={s:.3f}:end={e:.3f},setpts=PTS-STARTPTS,"
+                f"format=rgba,fade=t=in:st=0:d={fin:.3f}:alpha=1")
+        if not no_out:
+            fade += f",fade=t=out:st={max(0.0, d - fout):.3f}:d={fout:.3f}:alpha=1"
+        fade += f",setpts=PTS+{s:.3f}/TB"
+        chain += (f"[{from_label}]split=2[pl{idx}][ef{idx}];"
+                  f"{eff_chain}"
+                  f"[ev{idx}]{fade}[ea{idx}];"
+                  f"[pl{idx}][ea{idx}]overlay=0:0:enable='between(t,{s:.3f},{e:.3f})':eof_action=pass[v{idx}];")
+        n = idx + 1
+        return f"v{idx}"
     # 编号说明卡切场的「从左到右推进」放在画面链最前面、直接取原片分段合成，避免整条长链被 split 回流卡死
     for ps, pe in pushes:
         pd = pe - ps
@@ -983,16 +1468,24 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None):
             last, n, ps, pe, n)
         last, n = "v%d" % n, n + 1
     for dx, lst in shifts.items():
-        # 推进窗口内用 0→1 的缓动把右移量一起带过去，避免窗口起点画面突然跳位
-        factor = "if(%s,1,0)" % span(lst)
+        # 段首缓入、段尾缓出，推进窗口内用 0→1 缓动把右移量一起带过去，避免硬跳位
+        ease = a["shift_ease"]
+        factor = "0"
+        for f in sorted(lst, key=lambda x: float(x["start"])):
+            fs, fe = float(f["start"]), float(f["end"])
+            seg = "min(1,max(0,min((t-%.3f)/%.3f,(%.3f-t)/%.3f)))" % (fs, ease, fe, ease)
+            factor = "if(between(t,%.3f,%.3f),%s,%s)" % (fs, fe, seg, factor)
         for ps, pe in pushes:
             factor = "if(between(t,%.3f,%.3f),(t-%.3f)/%.3f,%s)" % (ps, pe, ps, pe - ps, factor)
         chain += "[%s]split=2[b%d][t%d];[b%d][t%d]overlay=x='%.1f*(%s)':y=0:eof_action=repeat[v%d];" % (
             last, n, n, n, n, dx * W, factor, n)
         last, n = "v%d" % n, n + 1
     for k, lst in dims.items():
-        chain += "[%s]colorchannelmixer=rr=%.2f:gg=%.2f:bb=%.2f:enable='%s'[v%d];" % (last, k, k, k, span(lst), n)
-        last, n = "v%d" % n, n + 1
+        for f in sorted(lst, key=lambda x: float(x["start"])):
+            s, e = float(f["start"]), float(f["end"])
+            eff = ("[ef%d]colorchannelmixer=rr=%.2f:gg=%.2f:bb=%.2f:"
+                   "enable='between(t,%.3f,%.3f)'[ev%d];" % (n, k, k, k, s, e, n))
+            last = soft_window(last, eff, s, e)
     for c in circles:
         s, e = float(c["start"]), float(c["end"])
         dia = int(round(min(float(c["circle"]) * H, W, H)))
@@ -1006,29 +1499,42 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None):
         if dim:
             k = float(dim)
             dim_tag = "colorchannelmixer=rr=%.2f:gg=%.2f:bb=%.2f," % (k, k, k)
-        # 只裁剪结尾这一小段，再还原到主时间线上叠加，避免整片做 geq 运算
-        chain += ("[0:v]trim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,"
-                  "crop=%d:%d:%d:%d,scale=%d:%d,%sformat=rgba,"
-                  "geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(pow(X-%.1f,2)+pow(Y-%.1f,2),%.1f),255,0)'[c%d];"
-                  "[c%d]setpts=PTS+%.3f/TB[cs%d];"
-                  "[%s]drawbox=x=0:y=0:w=iw:h=ih:color=%s@1:t=fill:enable='between(t,%.3f,%.3f)'[b%d];"
-                  "[b%d][cs%d]overlay=x=(W-w)/2:y=(H-h)/2:enable='between(t,%.3f,%.3f)'[v%d];") % (
-            s, e, dia, dia, x0, y0, dia, dia, dim_tag, r, r, r * r, n,
-            n, s, n, last, bg, s, e, n, n, n, s, e, n)
-        last, n = "v%d" % n, n + 1
+        # 撕纸感：圆头像入场轻放大（0.94→1.0）；质感保持原尺寸
+        portrait_scale = ""
+        if a["fx_shift_y"]:
+            portrait_scale = (",scale=w='2*floor(iw*(0.94+0.06*min(1,t/0.4))/2)':"
+                              "h='2*floor(ih*(0.94+0.06*min(1,t/0.4))/2)':eval=frame")
+        idx = n
+        # 只裁剪结尾这一小段，再还原到主时间线上叠加，避免整片做 geq 运算；结尾只入场不出场
+        eff = ("[0:v]trim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,"
+               "crop=%d:%d:%d:%d,scale=%d:%d,%sformat=rgba,"
+               "geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(pow(X-%.1f,2)+pow(Y-%.1f,2),%.1f),255,0)'%s[c%d];"
+               "[c%d]setpts=PTS+%.3f/TB[cs%d];"
+               "[ef%d]drawbox=x=0:y=0:w=iw:h=ih:color=%s@1:t=fill[b%d];"
+               "[b%d][cs%d]overlay=x=(W-w)/2:y=(H-h)/2:enable='between(t,%.3f,%.3f)'[ev%d];") % (
+            s, e, dia, dia, x0, y0, dia, dia, dim_tag, r, r, r * r, portrait_scale, idx,
+            idx, s, idx, idx, bg, idx, idx, idx, s, e, idx)
+        last = soft_window(last, eff, s, e, no_out=True, fin=a["fx_in"] / 1000.0 + 0.10)
     for f in insets:
         s, e = float(f["start"]), float(f["end"])
         k = float(f["inset"])
         sw = int(round(W * k / 2) * 2)
         sh = int(round(H * k / 2) * 2)
         dim = float(f.get("inset_dim") or 0.45)
+        z = a["fx_zoom"]
+        sm_scale = ("scale=%d:%d" % (sw, sh) if z >= 1.0 else
+                    "scale=w='2*floor(%d*(%.3f+(1-%.3f)*min(1,t/0.30))/2)':"
+                    "h='2*floor(%d*(%.3f+(1-%.3f)*min(1,t/0.30))/2)':eval=frame" % (sw, z, z, sh, z, z))
+        fy = a["fx_shift_y"]
+        oy = "(H-h)/2" if not fy else "(H-h)/2+%.1f*(1-min(1,(t-%.3f)/0.30))" % (fy, s)
+        idx = n
         # 不用底色填充：原地画面压暗做底，中央再叠一层当前画面（正常亮度、缩到 inset 宽）
-        chain += ("[0:v]trim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,scale=%d:%d[sm%d];"
-                  "[sm%d]setpts=PTS+%.3f/TB[sms%d];"
-                  "[%s]colorchannelmixer=rr=%.2f:gg=%.2f:bb=%.2f:enable='between(t,%.3f,%.3f)'[bi%d];"
-                  "[bi%d][sms%d]overlay=x=(W-w)/2:y=(H-h)/2:enable='between(t,%.3f,%.3f)'[v%d];") % (
-            s, e, sw, sh, n, n, s, n, last, dim, dim, dim, s, e, n, n, n, s, e, n)
-        last, n = "v%d" % n, n + 1
+        eff = ("[0:v]trim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,%s[sm%d];"
+               "[sm%d]setpts=PTS+%.3f/TB[sms%d];"
+               "[ef%d]colorchannelmixer=rr=%.2f:gg=%.2f:bb=%.2f[bi%d];"
+               "[bi%d][sms%d]overlay=x=(W-w)/2:y='%s':enable='between(t,%.3f,%.3f)'[ev%d];") % (
+            s, e, sm_scale, idx, idx, s, idx, idx, dim, dim, dim, idx, idx, idx, oy, s, e, idx)
+        last = soft_window(last, eff, s, e)
     # 显示md文档 / 视频讲解：文档卡片窗口 + 标题栏 + 右上圆形人物小窗。
     # 显示md文档 = 米白满屏底 + 80%宽居中圆角卡片与浅灰细边框；视频讲解 = 满屏卡片（白纸面铺满、无圆角/阴影/外框）。
     # 圆窗从第二路原片输入 [1:v] 取画面，压在卡片右上角（层级最高）；
@@ -1068,7 +1574,7 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None):
         full = dx <= 0 and dy <= 0 and dx + dw >= W and dy + dh >= H
         if full:
             parts = [
-                f"[{last}]drawbox=x=0:y=0:w=iw:h=ih:color=#FFFFFF@1:t=fill:{en}[mp{n}];",
+                f"[ef{n}]drawbox=x=0:y=0:w=iw:h=ih:color=#FFFFFF@1:t=fill:{en}[mp{n}];",
                 f"[mp{n}]drawbox=x=0:y=0:w=iw:h={tbh}:color={DOC_LINE}@{DOC_TITLE_A}:t=fill:{en}[mt{n}];",
                 f"[mt{n}]drawbox=x=0:y={tbh}:w=iw:h={border}:color={DOC_LINE}@{DOC_LINE_A}:t=fill:{en}[ms{n}];",
             ]
@@ -1084,7 +1590,7 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None):
             scorners = [(sx, sy, rad, rad), (sx + dw - rad, sy, 0, rad),
                         (sx, sy + dh - rad, rad, 0), (sx + dw - rad, sy + dh - rad, 0, 0)]
             parts = [
-                f"[{last}]drawbox=x=0:y=0:w=iw:h=ih:color={bg}@1:t=fill:{en}[dbg{n}];",
+                f"[ef{n}]drawbox=x=0:y=0:w=iw:h=ih:color={bg}@1:t=fill:{en}[dbg{n}];",
                 f"[dbg{n}]split=5[sh{n}]" + "".join(f"[s{n}_{j}]" for j in range(1, 5)) + ";",
             ]
             for j, (ax, ay, ccx, ccy) in enumerate(scorners, 1):
@@ -1120,22 +1626,164 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None):
             pd = min(cp["dur"], d) if cp["dur"] > 0 else d
             hold = max(0.0, d - pd)
             hold_tag = f"tpad=stop_mode=clone:stop_duration={hold:.3f}," if hold > 0.01 else ""
+            # 撕纸感：讲解视频比纸面晚 100ms 淡入，形成层次
+            clip_fade = (",fade=t=in:st=%.3f:d=0.25:alpha=1" % (s + a["pip_delay"] / 1000.0)
+                         if a["pip_delay"] else "")
             parts.append(
                 f"[{cp['idx']}:v]setpts=PTS-STARTPTS,trim=start=0:end={pd:.3f},setpts=PTS-STARTPTS,"
                 f"scale={cp['w']}:{cp['h']},setsar=1,{hold_tag}trim=duration={d:.3f},"
-                f"setpts=PTS+{s:.3f}/TB[cl{n}];")
+                f"setpts=PTS+{s:.3f}/TB{clip_fade}[cl{n}];")
             parts.append(
                 f"[{prev}][cl{n}]overlay=x={cp['x']}:y={cp['y']}:{en}:eof_action=pass[clv{n}];")
             prev = f"clv{n}"
+        # 撕纸感：圆窗比纸面晚 200ms 淡入
+        pip_fade = (",fade=t=in:st=%.3f:d=0.25:alpha=1" % (s + 2 * a["pip_delay"] / 1000.0)
+                    if a["pip_delay"] else "")
         parts += [
             f"[1:v]trim=start={s:.3f}:end={e:.3f},setpts=PTS-STARTPTS,"
             f"crop={view}:{view}:{x0}:{y0},scale={dia}:{dia},format=rgba,"
             f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(pow(X-{r:.1f},2)+pow(Y-{r:.1f},2),{r*r:.1f}),255,0)'[dc{n}];",
-            f"[dc{n}]setpts=PTS+{s:.3f}/TB[dcs{n}];",
-            f"[{prev}][dcs{n}]overlay=x={px}:y={py}:{en}[v{n}];",
+            f"[dc{n}]setpts=PTS+{s:.3f}/TB{pip_fade}[dcs{n}];",
+            f"[{prev}][dcs{n}]overlay=x={px}:y={py}:{en}[ev{n}];",
         ]
-        chain += "".join(parts)
-        last, n = f"v{n}", n + 1
+        last = soft_window(last, "".join(parts), s, e)
+    # ---------- 撕纸感：撕纸样式的纸面几何与动态元素 ----------
+    if torn and papers:
+        sf = H / 1080.0
+        pdelay = a["pip_delay"] / 1000.0
+        clips = clips or []
+        for pi, (s, e, kind, _) in enumerate(papers):
+            s, e = float(s), float(e)
+            d = max(0.02, e - s)
+            idx, pidx = n, paper_offset + pi
+            en = f"enable='between(t,{s:.3f},{e:.3f})'"
+            psrc = f"[{pidx}:v]trim=start={s:.3f}:end={e:.3f},setpts=PTS-STARTPTS,format=rgba[pa{idx}];"
+            no_out = (kind == "ending")
+            if kind == "caption_line":
+                # 固定口播条 L1 撕纸细线：输入只覆盖本句时长（不按全片时长解码），
+                # 随文字同节奏淡入淡出（caption_fade），不位移
+                fin, fout = a["caption_fade"][0] / 1000.0, a["caption_fade"][1] / 1000.0
+                chain += (f"[{pidx}:v]setpts=PTS-STARTPTS,format=rgba,"
+                          f"fade=t=in:st=0:d={fin:.3f}:alpha=1,"
+                          f"fade=t=out:st={max(0.0, d - fout):.3f}:d={fout:.3f}:alpha=1,"
+                          f"setpts=PTS+{s:.3f}/TB[pa{idx}];"
+                          f"[{last}][pa{idx}]overlay=x=0:y=0:enable='between(t,{s:.3f},{e:.3f})':"
+                          f"eof_action=pass[v{idx}];")
+                last = f"v{idx}"
+                n = idx + 1
+                continue
+            if kind in ("note_strip", "title_line"):
+                # 便签纸条 / 标题下划横带：作为独立 alpha 层直接叠在 last 上，
+                # 只淡纸条本身（不带动主画面，也不影响同段其它纸条的淡变）
+                if kind == "note_strip":
+                    fin, fout = a["item_fade"][0] / 1000.0, a["item_fade"][1] / 1000.0
+                    slide = a["item_slide"] * sf
+                    yexpr = f"y='{slide:.1f}*(1-min(1,(t-{s:.3f})/0.30))'"
+                else:
+                    fin, fout = a["fx_in"] / 1000.0, a["fx_out"] / 1000.0
+                    yexpr = "y=0"
+                chain += (f"[{pidx}:v]trim=start={s:.3f}:end={e:.3f},setpts=PTS-STARTPTS,format=rgba,"
+                          f"fade=t=in:st=0:d={fin:.3f}:alpha=1,"
+                          f"fade=t=out:st={max(0.0, d - fout):.3f}:d={fout:.3f}:alpha=1,"
+                          f"setpts=PTS+{s:.3f}/TB[pa{idx}];"
+                          f"[{last}][pa{idx}]overlay=x=0:{yexpr}:enable='between(t,{s:.3f},{e:.3f})':"
+                          f"eof_action=pass[v{idx}];")
+                last = f"v{idx}"
+                n = idx + 1
+                continue
+            if kind == "panel_numbered":
+                # 纸片与画面同步从左到右推入（推进窗口同 push_windows，0.45s 内从 -卡宽 滑到 0）
+                ps = next((p[0] for p in push_windows(plan) if abs(p[0] - s) < 1e-6), None)
+                if ps is not None:
+                    pd = next(p[1] - p[0] for p in push_windows(plan) if abs(p[0] - s) < 1e-6)
+                    pw_card = int(round(float(TEXT_STYLES["编号说明卡"]["panel_width"]) * W))
+                    px_expr = f"'-{pw_card}*(1-min(1,max(0,(t-{ps:.3f})/{pd:.3f})))'"
+                    eff = psrc + f"[ef{idx}][pa{idx}]overlay=x={px_expr}:y=0:{en}[ev{idx}];"
+                else:
+                    eff = psrc + f"[ef{idx}][pa{idx}]overlay=0:0[ev{idx}];"
+            elif kind == "emphasis":
+                # 中央 80% 缩幅亮画面（0.96→1.0 轻展开）＋左右撕纸衬边；
+                # 外围压暗 45% 由纸面层的半透明黑遮罩完成，不再叠 colorchannelmixer（避免二次压暗）
+                sw = int(round(W * 0.80 / 2) * 2)
+                sh = int(round(H * 0.80 / 2) * 2)
+                z = a["fx_zoom"]
+                sm_scale = ("scale=%d:%d" % (sw, sh) if z >= 1.0 else
+                            "scale=w='2*floor(%d*(%.3f+(1-%.3f)*min(1,t/0.30))/2)':"
+                            "h='2*floor(%d*(%.3f+(1-%.3f)*min(1,t/0.30))/2)':eval=frame" % (sw, z, z, sh, z, z))
+                eff = (f"[0:v]trim=start={s:.3f}:end={e:.3f},setpts=PTS-STARTPTS,{sm_scale}[sm{idx}];"
+                       f"[sm{idx}]setpts=PTS+{s:.3f}/TB[sms{idx}];"
+                       f"[ef{idx}][sms{idx}]overlay=x=(W-w)/2:y=(H-h)/2:{en}[bo{idx}];"
+                       + psrc + f"[bo{idx}][pa{idx}]overlay=0:0[ev{idx}];")
+            elif kind == "ending":
+                # 满屏米白撕纸底 ＋ 居中圆头像（脸居中、取景放宽露出肩膀背景，只入场不出场）
+                cx, cy, dia0 = TORN_ENDING_CIRCLE
+                dia = int(round(dia0 * sf / 2) * 2)
+                efs = next((f for f in plan.get("video_fx", [])
+                            if f.get("circle") and abs(float(f["start"]) - s) < 1e-6
+                            and abs(float(f["end"]) - e) < 1e-6), {})
+                view, x0, y0, d = _torn_face_crop(W, H, dia, sf, efs.get("circle_x"), efs.get("circle_y"))
+                eff = (psrc
+                       + f"[0:v]trim=start={s:.3f}:end={e:.3f},setpts=PTS-STARTPTS,"
+                         f"crop={view}:{view}:{x0}:{y0},scale={d}:{d},format=rgba,"
+                         f"geq={_torn_face_ge_eq(d, sf)},"
+                         f"scale=w='2*floor(iw*(0.94+0.06*min(1,t/0.4))/2)':"
+                         f"h='2*floor(ih*(0.94+0.06*min(1,t/0.4))/2)':eval=frame,"
+                         f"fade=t=in:st=0.10:d=0.30:alpha=1,setpts=PTS+{s:.3f}/TB[fc{idx}];"
+                         f"[ef{idx}][pa{idx}]overlay=0:0[ep{idx}];"
+                         f"[ep{idx}][fc{idx}]overlay=x={int(round(cx * W / 1920.0 - d / 2))}:"
+                         f"y={int(round(cy * sf - d / 2))}:{en}[ev{idx}];")
+            elif kind in ("mddoc", "videodoc"):
+                px0, py0, pdia = TORN_PIP_DOC if kind == "mddoc" else TORN_PIP_VDOC
+                px = int(round(px0 * W / 1920.0))
+                py = int(round(py0 * sf))
+                pdia = int(round(pdia * sf / 2) * 2)
+                pfx = next((f for f in plan.get("video_fx", [])
+                            if f.get("doc") and abs(float(f["start"]) - s) < 1e-6
+                            and abs(float(f["end"]) - e) < 1e-6), {})
+                view, x0, y0, d = _torn_face_crop(W, H, pdia, sf, pfx.get("circle_x"), pfx.get("circle_y"))
+                dw = d + max(2, int(round(8 * sf)))
+                rw = dw / 2.0 - 1.0
+                parts = [psrc, f"[ef{idx}][pa{idx}]overlay=0:0[ep{idx}];"]
+                prev = f"ep{idx}"
+                if kind == "videodoc":
+                    # 讲解视频在纸照片内等比 contain 放到最大，字幕允许叠在视频上
+                    bx0, by0, bw0, bh0 = TORN_VDOC_BOX
+                    mx0 = int(round((bx0 + 20) * W / 1920.0))
+                    my0 = int(round((by0 + 20) * sf))
+                    mw = int(round((bw0 - 40) * W / 1920.0))
+                    mh = max(2, H - my0 - int(round(20 * sf)))
+                    cp = next((c for c in clips if abs(c["s"] - s) < 1e-6 and abs(c["e"] - e) < 1e-6), None)
+                    if cp:
+                        pd = min(cp["dur"], d) if cp["dur"] > 0 else d
+                        hold = max(0.0, d - pd)
+                        hold_tag = f"tpad=stop_mode=clone:stop_duration={hold:.3f}," if hold > 0.01 else ""
+                        parts.append(
+                            f"[{cp['idx']}:v]setpts=PTS-STARTPTS,trim=start=0:end={pd:.3f},setpts=PTS-STARTPTS,"
+                            f"scale={mw}:{mh}:force_original_aspect_ratio=decrease,setsar=1,"
+                            f"{hold_tag}trim=duration={d:.3f},setpts=PTS+{s:.3f}/TB,"
+                            f"fade=t=in:st={s + pdelay:.3f}:d=0.25:alpha=1[cl{idx}];")
+                        parts.append(
+                            f"[{prev}][cl{idx}]overlay=x={mx0}+({mw}-w)/2:y={my0}+({mh}-h)/2:"
+                            f"{en}:eof_action=pass[clv{idx}];")
+                        prev = f"clv{idx}"
+                # 右下圆形人物小窗：白色细描边＋统一取景（脸居中、露肩膀背景）
+                parts += [
+                    f"color=c=white:s={dw}x{dw}:r=30:d={d:.3f},format=rgba,"
+                    f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(pow(X-{rw:.1f},2)+pow(Y-{rw:.1f},2),{rw*rw:.1f}),255,0)',"
+                    f"setpts=PTS+{s:.3f}/TB,fade=t=in:st={s + 2 * pdelay:.3f}:d=0.25:alpha=1[wb{idx}];",
+                    f"[0:v]trim=start={s:.3f}:end={e:.3f},setpts=PTS-STARTPTS,"
+                    f"crop={view}:{view}:{x0}:{y0},scale={d}:{d},format=rgba,"
+                    f"geq={_torn_face_ge_eq(d, sf)},"
+                    f"setpts=PTS+{s:.3f}/TB,fade=t=in:st={s + 2 * pdelay:.3f}:d=0.25:alpha=1[pc{idx}];",
+                    f"[{prev}][wb{idx}]overlay=x={px - (dw - d) // 2}:y={py - (dw - d) // 2}:{en}[epw{idx}];",
+                    f"[epw{idx}][pc{idx}]overlay=x={px}:y={py}:{en}[ev{idx}];",
+                ]
+                eff = "".join(parts)
+            else:
+                eff = psrc + f"[ef{idx}][pa{idx}]overlay=0:0[ev{idx}];"
+            last = soft_window(last, eff, s, e, no_out=no_out,
+                               fin=a["fx_in"] / 1000.0 + 0.10 if no_out else None)
+            n = idx + 1
     # 图片素材层放在最后：主画面已压暗，图片按原亮度严格居中叠加，口播字幕由 ASS 之后再烧
     byidx = {}
     for idx, s, e, iw, ih in imgs:
@@ -1151,11 +1799,15 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None):
     for idx, s, e, iw, ih in imgs:
         d = e - s
         src = pads[idx].pop(0)
-        chain += ("%sscale=%d:%d,setsar=1,trim=duration=%.3f,setpts=PTS+%.3f/TB[im%d];"
-                  "[%s][im%d]overlay=x=(W-w)/2:y=(H-h)/2:enable='between(t,%.3f,%.3f)':"
+        fin, fout = a["fx_in"] / 1000.0, a["fx_out"] / 1000.0
+        iy = "(H-h)/2" if not a["fx_shift_y"] else "(H-h)/2+%.1f*(1-min(1,(t-%.3f)/0.30))" % (a["fx_shift_y"], s)
+        chain += ("%sscale=%d:%d,setsar=1,trim=duration=%.3f,setpts=PTS+%.3f/TB,"
+                  "format=rgba,fade=t=in:st=%.3f:d=%.3f:alpha=1,"
+                  "fade=t=out:st=%.3f:d=%.3f:alpha=1[im%d];"
+                  "[%s][im%d]overlay=x=(W-w)/2:y='%s':enable='between(t,%.3f,%.3f)':"
                   "eof_action=pass[v%d];") % (
-            src, iw, ih, d, s, n,
-            last, n, s, e, n)
+            src, iw, ih, d, s, s, fin, max(s, e - fout), fout, n,
+            last, n, iy, s, e, n)
         last, n = "v%d" % n, n + 1
     return chain, last
 
@@ -1166,7 +1818,7 @@ def doc_windows(plan):
     return [f for f in (plan.get("video_fx") or []) if f.get("doc")]
 
 
-def md_doc_lines(it, plan, W, H, s):
+def md_doc_lines(it, plan, W, H, s, a=None, torn=False):
     """显示md文档：标题栏 + 等宽 Markdown 正文（带行号），在 start–end 内匀速上移。
 
     视窗几何与 video_fx_chain 的文档窗口完全一致：宽 doc*W、高 doc_h*H、顶部 doc_y*H。
@@ -1180,10 +1832,17 @@ def md_doc_lines(it, plan, W, H, s):
             break
     if not fx:
         return []
-    dw = int(round(W * float(fx["doc"]) / 2) * 2)
-    dh = int(round(H * float(fx["doc_h"]) / 2) * 2)
-    dx, dy = int(round((W - dw) / 2)), int(round(H * float(fx["doc_y"])))
-    tbh = int(round(DOC_TITLE_H * dh))
+    if torn:
+        dx0, dy0, dx1, dy1 = TORN_DOC_BOX
+        dx, dx1 = int(round(dx0 * W / 1920.0)), int(round(dx1 * W / 1920.0))
+        dy, dy1 = int(round(dy0 * s)), int(round(dy1 * s))
+        dw, dh = dx1 - dx, dy1 - dy
+        tbh = int(round(TORN_DOC_TITLE_H * s))
+    else:
+        dw = int(round(W * float(fx["doc"]) / 2) * 2)
+        dh = int(round(H * float(fx["doc_h"]) / 2) * 2)
+        dx, dy = int(round((W - dw) / 2)), int(round(H * float(fx["doc_y"])))
+        tbh = int(round(DOC_TITLE_H * dh))
     pad = int(round(24 * s))
     vx0, vy0 = dx + pad, dy + tbh + pad
     vx1, vy1 = dx + dw - pad, dy + dh - pad
@@ -1191,11 +1850,13 @@ def md_doc_lines(it, plan, W, H, s):
     # 等宽字体写入 ASS 的字号 = 真实字高 * 1.2，换行行距约等于写入字号
     line_h = 27.0 * s
     fs = 22.0 * s * 1.2
+    a = a or DEFAULT_ANIM
     color = ass_color("#2A2F4C")
     start, end = float(it["start"]), float(it["end"])
+    md_fade = fade_tag(a, a["md_fade"])
     out = [
-        "Dialogue: 0,%s,%s,F_mono,,0,0,0,,{\\an7\\pos(%.0f,%.0f)\\fs%.0f\\bord0\\shad0\\1c%s}%s" % (
-            ass_time(start), ass_time(end), dx + pad, dy + (tbh - fs) / 2, fs, color,
+        "Dialogue: 0,%s,%s,F_mono,,0,0,0,,{\\an7\\pos(%.0f,%.0f)%s\\fs%.0f\\bord0\\shad0\\1c%s}%s" % (
+            ass_time(start), ass_time(end), dx + pad, dy + (tbh - fs) / 2, md_fade, fs, color,
             os.path.basename(str(it.get("md") or "document.md"))),
     ]
     p = str(it.get("md") or "")
@@ -1223,16 +1884,19 @@ def md_doc_lines(it, plan, W, H, s):
         tags += "\\move(%.0f,%.0f,%.0f,%.0f,0,%d)" % (vx0, vy0, vx0, vy0 - scroll, dur)
     else:
         tags += "\\pos(%.0f,%.0f)" % (vx0, vy0)
-    tags += "\\fs%.0f\\bord0\\shad0\\1c%s" % (fs, color)
+    tags += md_fade + "\\fs%.0f\\bord0\\shad0\\1c%s" % (fs, color)
     out.append("Dialogue: 0,%s,%s,F_mono,,0,0,0,,{%s}%s" % (
         ass_time(start), ass_time(end), tags, body))
     return out
 
 
-def video_doc_lines(it, plan, W, H, s):
+def video_doc_lines(it, plan, W, H, s, a=None, torn=False):
     """视频讲解：卡片标题栏显示 title（单行、常规黑体、深藏青 #2A2F4C，过长自动缩字号避免压到圆窗）。
 
-    内容区的讲解视频由 video_fx_chain 用 ffmpeg overlay 叠加，这里只画顶部标题文案。"""
+    内容区的讲解视频由 video_fx_chain 用 ffmpeg overlay 叠加，这里只画顶部标题文案。
+    撕纸感风格包已去掉视频标题区，返回空。"""
+    if torn:
+        return []
     fx = None
     for f in doc_windows(plan):
         if float(f["start"]) == float(it["start"]) and float(f["end"]) == float(it["end"]):
@@ -1260,14 +1924,16 @@ def video_doc_lines(it, plan, W, H, s):
         em = max(15.0 * s, em * avail / w)
     fs = em * SIZE_FACTOR.get(platform, {}).get("regular", 1.0)
     color = ass_color("#2A2F4C")
+    a = a or DEFAULT_ANIM
     return [
-        "Dialogue: 0,%s,%s,F_regular,,0,0,0,,{\\an7\\pos(%.0f,%.0f)\\fs%.0f\\bord0\\shad0\\1c%s}%s" % (
+        "Dialogue: 0,%s,%s,F_regular,,0,0,0,,{\\an7\\pos(%.0f,%.0f)%s\\fs%.0f\\bord0\\shad0\\1c%s}%s" % (
             ass_time(float(it["start"])), ass_time(float(it["end"])),
-            dx + pad, dy + (tbh - fs) / 2.0, fs, color, title),
+            dx + pad, dy + (tbh - fs) / 2.0, fade_tag(a, a["videodoc_fade"]), fs, color, title),
     ]
 
 
-def build_ass(plan, W, H):
+def build_ass(plan, W, H, a=None, torn=False):
+    a = a or DEFAULT_ANIM
     s = H / 1080.0
     platform = "darwin" if sys.platform == "darwin" else "win32" if sys.platform.startswith("win") else "linux"
     fonts = FONTS[platform]
@@ -1292,10 +1958,10 @@ def build_ass(plan, W, H):
         if kind == "image":
             continue  # 图片素材层由 ffmpeg overlay 叠加，text 只作方案标注
         if kind == "mddoc":
-            lines.extend(md_doc_lines(it, plan, W, H, s))
+            lines.extend(md_doc_lines(it, plan, W, H, s, a, torn))
             continue  # 文档窗口与滚动正文由 ASS 绘制，text 只作方案/执行表标注
         if kind == "videodoc":
-            lines.extend(video_doc_lines(it, plan, W, H, s))
+            lines.extend(video_doc_lines(it, plan, W, H, s, a, torn))
             continue  # 视频讲解的标题由 ASS 绘制、讲解视频由 ffmpeg 叠进内容区，text 只作方案标注
         text = clean(it["text"])
         if not text:
@@ -1303,14 +1969,15 @@ def build_ass(plan, W, H):
         start, end = float(it["start"]), float(it["end"])
 
         if kind == "panel":
-            lines.extend(panel_lines(it, text, W, H, s, fonts))
+            lines.extend(panel_lines(it, text, W, H, s, fonts, a, torn))
             continue
         if kind == "emphasis":
-            lines.extend(emphasis_lines(it, text, W, H, s, platform, ass_color(it.get("text_color") or "#F7EBCB")))
+            lines.extend(emphasis_lines(it, text, W, H, s, platform,
+                                        ass_color(it.get("text_color") or "#F7EBCB"), a, torn))
             continue
         if kind in ("title2", "dlist"):
             lines.extend((two_line_title if kind == "title2" else dot_list)(
-                it, text, W, H, s, platform, ass_color(it.get("text_color") or DEFAULT_COLOR[kind])))
+                it, text, W, H, s, platform, ass_color(it.get("text_color") or DEFAULT_COLOR[kind]), a))
             continue
         cs = caption_style(plan) if kind == "caption" else None
         if cs:
@@ -1337,7 +2004,10 @@ def build_ass(plan, W, H):
         start, end = float(it["start"]), float(it["end"])
 
         # 底条用 BorderStyle=3：底条取描边色，阴影色全透明
-        if box:
+        if torn and it.get("_style") == "结尾":
+            # 撕纸感结尾：满屏米白纸底上用深藏青字 #2A2F4C，不再用白字半透明＋灰描边
+            tags = "\\fs%.0f\\bord0\\shad0\\1c%s" % (size, ass_color(TORN_INK_HEX))
+        elif box:
             tags = "\\fs%.0f\\bord%.0f\\shad0\\3c%s\\4a&HFF&\\1c%s" % (
                 size, (16 if kind == "caption" else 14) * s * zoom, ass_color(box, 1 - box_alpha), ass_color(color))
         elif it.get("outline_color"):
@@ -1353,28 +2023,16 @@ def build_ass(plan, W, H):
             tags += "\\fsp%.0f" % (float(it["letter_spacing"]) * s)
 
         if kind == "caption":
-            an = 8 if it.get("pos") == "top" else 5
-            x = float(it["x"]) * W if "x" in it else W / 2
-            y = float(it["y"]) * H if "y" in it else (170 * s if an == 8 else H - 150 * s)
-            if an == 8:
-                y += 0.7 * size
-            # 画面上有面板时，口播字幕默认挪到面板之外的画面上，并缩小到放得下为止
-            over = [p for p in panels if p is not it and float(p["start"]) < end and float(p["end"]) > start]
-            if over and "x" not in it and it.get("panel_caption", True):
-                pw = float(over[0].get("panel_width", 0.44)) * W
-                x = pw + (W - pw) / 2 if over[0].get("panel_side", "left") == "left" else (W - pw) / 2
-                avail = W - pw - 70 * s
-                # 放不下时按比例缩小：文字加两侧底条内边距，并在面板旁留出一段间距
-                tw, pad = text_width(text, size, font, platform), float(cs["pad_x"]) * size
-                if tw + 2 * pad + 40 * s > avail:
-                    size = size * (avail - 40 * s) / (tw + 2 * pad)
-            pos = "\\an%d\\pos(%.0f,%.0f)" % (an, x, y)
-            if anim.startswith("slide"):
-                pos = slide_tags(anim, x, y, s, an)
-            elif anim == "fade":
-                pos += "\\fad(300,0)"
+            # 落点与字号由 caption_geometry 统一计算（与撕纸细线共用，保证线跟字走）
+            an, x, y, size, _ctext = caption_geometry(it, plan, W, H, s, platform)
+            pos = "\\an%d\\pos(%.0f,%.0f)%s" % (an, x, y, fade_tag(a, a["caption_fade"]))
 
-            if box and cs:
+            if torn and cs:
+                # 撕纸感 L1：去掉圆角底条，白字保持清晰；柔和深色投影在输出时单独叠一层，
+                # 文字下方的暖白撕纸细线由 torn_paper_layers 生成、随文字同节奏淡入淡出
+                fs = size * SIZE_FACTOR.get(platform, {}).get(font, 1.0)
+                tags = "\\fs%.0f\\bord0\\shad0\\1c%s" % (fs, ass_color(color))
+            elif box and cs:
                 # 圆角底条单独画在下层：高度按字高，宽度按文字实际宽度加左右内边距，左上角定位。
                 # 文字本身不带描边。size 是真实字高，写入指令的字号要乘上系数
                 em = size
@@ -1382,14 +2040,7 @@ def build_ass(plan, W, H):
                 bw = min(text_width(text, em, font, platform) + 2 * float(cs["pad_x"]) * em, W - 24 * s)
                 r = float(cs["radius"]) * bh
                 bx, by = x - bw / 2, y - bh / 2
-                bar_pos = "\\an7\\pos(%.0f,%.0f)" % (bx, by)
-                if anim.startswith("slide"):
-                    dx, dy = {"slide_up": (0, 90), "slide_down": (0, -90),
-                              "slide_left": (150, 0), "slide_right": (-150, 0)}[anim]
-                    bar_pos = "\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,350)\\fad(80,0)" % (
-                        bx + dx * s, by + dy * s, bx, by)
-                elif anim == "fade":
-                    bar_pos += "\\fad(300,0)"
+                bar_pos = "\\an7\\pos(%.0f,%.0f)%s" % (bx, by, fade_tag(a, a["caption_fade"]))
                 # 图形的颜色和透明度要分两个标签写，合在一起会被画成白色
                 lines.append("Dialogue: -1,%s,%s,F_%s,,0,0,0,,{%s\\p1\\bord0\\shad0\\1c%s\\1a%s}%s{\\p0}" % (
                     ass_time(start), ass_time(end), font, bar_pos, ass_color(box),
@@ -1400,15 +2051,16 @@ def build_ass(plan, W, H):
             fx, fy = POS.get(it.get("pos") or DEFAULT_POS.get(kind, "center"), POS["center"])
             x = float(it.get("x", fx)) * W
             y = float(it.get("y", fy)) * H
+            no_out = (it.get("_style") == "结尾")  # 结尾段允许只入场不出场
             pos = "\\an5\\pos(%.0f,%.0f)" % (x, y)
             if kind == "list" and anim != "type":
                 pos = "\\an4\\pos(%.0f,%.0f)" % (x - 0.17 * W, y)
             if anim.startswith("slide"):
-                pos = slide_tags(anim, x, y, s, 5)
-            elif scale_tags(anim):
-                pos += scale_tags(anim)
-            elif anim == "fade":
-                pos += "\\fad(300,0)"
+                pos = slide_tags(anim, x, y, s, 5, a)
+            elif scale_tags(anim, a):
+                pos += scale_tags(anim, a) + fade_tag(a, a["key_fade"], no_out=no_out)
+            elif anim != "type":
+                pos += fade_tag(a, a["key_fade"], no_out=no_out)
 
         if anim == "type":
             plain = text.replace("\\N", "")
@@ -1418,6 +2070,13 @@ def build_ass(plan, W, H):
                 lines.append("Dialogue: 0,%s,%s,F_%s,,0,0,0,,{%s%s}%s" % (
                     ass_time(t0), ass_time(min(t1, end) if i < len(plain) else end), font, tags, pos, plain[:i]))
         else:
+            if torn and kind == "caption" and cs:
+                # 白字下的柔和深色投影单独一层：\blur 只作用于这一层，不把白字本身糊灰
+                sh_pos = "\\an%d\\pos(%.0f,%.0f)%s" % (an, x, y + 2 * s, fade_tag(a, a["caption_fade"]))
+                sh_tags = ("\\fs%.0f\\bord0\\shad0\\blur%.0f\\1c&H000000&\\1a&H%02X&"
+                           % (fs, max(2, int(round(5 * s))), 255 - TORN_CAPTION_SHADOW_A))
+                lines.append("Dialogue: 0,%s,%s,F_%s,,0,0,0,,{%s%s}%s" % (
+                    ass_time(start), ass_time(end), font, sh_tags, sh_pos, text))
             lines.append("Dialogue: 0,%s,%s,F_%s,,0,0,0,,{%s%s}%s" % (
                 ass_time(start), ass_time(end), font, tags, pos, text))
     return "\n".join(lines) + "\n"
@@ -1451,7 +2110,7 @@ def _md_rows(md, section):
     return rows
 
 
-def export_text_plan(plan, out, src_name=None):
+def export_text_plan(plan, out, src_name=None, style_pack="质感"):
     """出图/动视频之前先给用户确认的 .md 文案方案：样式表名字＋每段文本。"""
     items = sorted(plan["items"], key=lambda i: float(i["start"]))
     name_of = lambda n: STYLE_ALIASES.get(n, n)
@@ -1460,7 +2119,10 @@ def export_text_plan(plan, out, src_name=None):
         "# 剪辑文案方案（待确认）", "",
         "- 视频：`%s`" % vedio,
         "- 方案：`%s`" % (src_name or "剪辑方案.json"),
-        "- 口播字幕：`固定口播条`（全片统一，白字＋18% 深色圆角底条，不随背景变化）",
+        "- 风格包：`%s`" % style_pack,
+        ("- 口播字幕：`固定口播条`（全片统一，白字＋柔和深色投影，文字下方暖白撕纸细线，不铺圆角底条）"
+         if style_pack == "撕纸感" else
+         "- 口播字幕：`固定口播条`（全片统一，白字＋18% 深色圆角底条，不随背景变化）"),
         "", "## 一、样式表（锁定，只有名字和文本可改）", "",
         "| 样式名 | 用途 | 联动的画面处理 |", "|---|---|---|",
         "| 固定口播条 | 逐句口播字幕 | 无 |",
@@ -1468,10 +2130,14 @@ def export_text_plan(plan, out, src_name=None):
         "| 说明文字 | 长句解释、分步骤、总结 | 压暗衬字（1 行单侧，多行可分列两侧） |",
         "| 上下分行标题 | 章节、概念标题（上行小字＋下行大字） | 压暗衬字 |",
         "| 大字强调 | 左右两组短字概括 | 缩幅压暗衬底（原画面压暗 45%＋中央叠一层当前画面）；白字 50% 透明＋灰细描边 |",
-        "| 结尾 | 结尾大字 | 圆形居中像，底色 `#F1E6D8`；白字 50% 透明＋灰细描边 |",
+        ("| 结尾 | 结尾大字 | 圆形居中像，满屏米白 `#F1E6D8` 撕纸底；深藏青字 `#2A2F4C` |"
+         if style_pack == "撕纸感" else
+         "| 结尾 | 结尾大字 | 圆形居中像，底色 `#F1E6D8`；白字 50% 透明＋灰细描边 |"),
         "| 居中图片 | 重点展示一张图片（方案 A：压暗＋中央 60%） | 压暗衬字；图片素材层严格居中叠加 |",
         "| 显示md文档 | 播放一段 .md 提示词（文字较多） | 文档窗口：米白 `#F1E6D8` 底、80%宽文档纸面＋细边框、右上圆形人物小窗；正文按时间段匀速上下滚动 |",
         "| 视频讲解 | 播放一段讲解视频（顶部标题栏显示标题文案） | 文档窗口：卡片占满整屏（仅横贯顶部的标题栏＋右上圆形人物小窗）；讲解视频等比完整显示、在内容区居中播放 |",
+        "", "> 撕纸感风格包下：编号说明卡/大字强调/结尾/显示md文档/视频讲解换成撕纸纸面（满屏纸底、撕边、无视频标题栏），结尾大字改深藏青字；说明文字每行垫暖白便签纸条（深藏青字）；上下分行标题下方加撕纸横带；居中图片垫四边撕边拍立得纸衬；固定口播条改为白字＋文字下方暖白撕纸细线。详见 `references/style_packs.md`。"
+        if style_pack == "撕纸感" else "> 画面外观按「质感」风格包执行，详见 `references/style_whitelist.md`。",
         "", "## 二、花字文本（按时间顺序）", "",
         "> 直接改「文本」列；换行写 `<br>`，`说明文字` 里细体/粗体用 `|` 分隔。改完告诉我再出图片。", "",
         "| 序号 | 时间 | 样式名 | 文本 |", "|---|---|---|---|",
@@ -1527,15 +2193,8 @@ def export_text_plan(plan, out, src_name=None):
             _md_cell(it.get("clip", ""))))
     if not n_clip:
         lines.append("> 当前方案暂无「视频讲解」段：要播讲解视频时，告诉我标题文案、视频路径与想放的时间段。")
-    lines += ["", "## 七、章节划分（分:秒）", "",
-              "> 可改「章节名」和「起始时间」；时间统一用 `分:秒`（如 `00:33`、`01:24`），首章必须从 `00:00` 开始。",
-              "> 截图确认后，只生成一个同时包含字幕花字与章节进度条的视频。", "",
-              "| 序号 | 章节名 | 起始时间（分:秒） |", "|---|---|---|"]
-    for idx, chapter in enumerate(plan["chapters"], 1):
-        lines.append("| %d | %s | %s |" % (
-            idx, _md_cell(chapter["name"]), format_chapter_time(chapter["start"])))
-    lines += ["", "---", "", "确认方式：改完文字和章节后回复「文字稿改好了」，我再按这份方案生成关键画面截图；",
-              "截图确认后只输出一个带字幕花字和章节进度条的预览视频。"]
+    lines += ["", "---", "", "确认方式：改完文字后回复「文字稿改好了」，我再按这份方案生成关键画面截图；",
+              "截图确认后才渲染视频。"]
     with open(out, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     return out
@@ -1561,47 +2220,14 @@ def apply_text_plan(plan, md):
                     items[idx - 1][key] = val
                     changed += 1
     plan["items"] = items
-    chapter_section = "七、章节划分（分:秒）"
-    if "## " + chapter_section in md:
-        rows = _md_rows(md, chapter_section)
-        chapters = plan.get("chapters") or []
-        if len(rows) != len(chapters):
-            raise ValueError("章节表不能新增或删除行；如需改章节数量，请直接修改方案 JSON")
-        updated = []
-        for expected, (idx, cells) in enumerate(rows, 1):
-            if idx != expected or len(cells) != 2:
-                raise ValueError("章节表格式有误：请保留连续序号，以及章节名、起始时间两列")
-            name, time_text = _md_undo(cells[0]), _md_undo(cells[1])
-            start = parse_chapter_time(time_text)
-            old = chapters[idx - 1]
-            if str(old.get("name")) != name:
-                changed += 1
-            if float(old.get("start")) != start:
-                changed += 1
-            updated.append({"name": name, "start": start})
-        plan["chapters"] = updated
     return plan, changed
-
-
-def render_chapter_progress(plan, preview, output):
-    """把临时字幕画面与章节进度条合成到唯一的最终视频。"""
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "add_progress_bar.py")
-    with tempfile.TemporaryDirectory(prefix="chapters_") as tmp:
-        chapter_json = os.path.join(tmp, "chapters.json")
-        with open(chapter_json, "w", encoding="utf-8") as f:
-            json.dump(plan["chapters"], f, ensure_ascii=False, indent=2)
-        p = subprocess.run([
-            sys.executable, script, "--input", preview, "--chapters", "@" + chapter_json,
-            "--output", output,
-        ], capture_output=True, text=True)
-    if p.returncode != 0:
-        raise RuntimeError("章节进度条渲染失败，未生成最终视频：\n" + (p.stderr or p.stdout)[-3000:])
-    return output
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--plan", required=True)
+    ap.add_argument("--style-pack", choices=STYLE_PACKS, default="质感",
+                    help="风格包：质感（克制淡变）或撕纸感（纸面淡变＋轻落/展开），默认质感")
     ap.add_argument("--output", default=None)
     ap.add_argument("--no-sfx", action="store_true")
     ap.add_argument("--sfx-volume", type=float, default=0.6)
@@ -1622,22 +2248,14 @@ def main():
         plan = json.load(open(a.plan, encoding="utf-8"))
     except json.JSONDecodeError as e:
         sys.exit("plan.json 格式有误（第 %d 行第 %d 列）：%s" % (e.lineno, e.colno, e.msg))
-    try:
-        validate_chapters(plan)
-    except ValueError as e:
-        sys.exit(str(e))
     if a.text_plan:
         out = os.path.abspath(a.text_plan)
-        export_text_plan(plan, out, os.path.basename(a.plan))
+        export_text_plan(plan, out, os.path.basename(a.plan), a.style_pack)
         print("已导出文案方案: %s（未生成图片或视频，请修改文字稿后再出图）" % out)
         return
     if a.apply_text:
         md = open(a.apply_text, encoding="utf-8").read()
-        try:
-            plan, n = apply_text_plan(plan, md)
-            validate_chapters(plan)
-        except ValueError as e:
-            sys.exit(str(e))
+        plan, n = apply_text_plan(plan, md)
         out = os.path.abspath(a.out_plan or a.plan)
         with open(out, "w", encoding="utf-8") as f:
             json.dump(plan, f, ensure_ascii=False, indent=2)
@@ -1654,32 +2272,40 @@ def main():
         sys.exit("找不到视频: " + src)
     exe = get_ffmpeg()
     duration, W, H, has_audio = probe(exe, src)
-    try:
-        validate_chapters(plan, duration)
-    except ValueError as e:
-        sys.exit(str(e))
+    anim_p = PACK_ANIM[a.style_pack]
+    torn = (a.style_pack == "撕纸感")
     items = sorted(plan["items"], key=lambda i: i["start"])
     cs = caption_style(plan)
-    print("口播字幕样式（固定）: %s 字重，字号 %.0f，字色 %s，圆角底条 %s %d%%（全片统一，不随背景或单句改变）" % (
-        cs["font"], float(cs["size"]), cs["text_color"], cs["box_color"], round(cs["box_alpha"] * 100)))
+    if torn:
+        print("口播字幕样式（固定）: %s 字重，字号 %.0f，字色 %s，文字下方 %dpx 暖白撕纸细线（无圆角底条，全片统一）" % (
+            cs["font"], float(cs["size"]), cs["text_color"], TORN_CAPTION_LINE_H))
+    else:
+        print("口播字幕样式（固定）: %s 字重，字号 %.0f，字色 %s，圆角底条 %s %d%%（全片统一，不随背景或单句改变）" % (
+            cs["font"], float(cs["size"]), cs["text_color"], cs["box_color"], round(cs["box_alpha"] * 100)))
 
     base = os.path.splitext(os.path.basename(src))[0]
-    output = os.path.abspath(a.output) if a.output else os.path.join(os.getcwd(), base + "_字幕预览_章节进度条.mp4")
+    output = os.path.abspath(a.output) if a.output else os.path.join(
+        os.getcwd(), base + ("_撕纸感字幕预览.mp4" if torn else "_字幕预览.mp4"))
     if output == src:
         sys.exit("输出路径不能与原片相同，原片始终保留")
 
     work = tempfile.mkdtemp(prefix="editplan_")
-    preview = os.path.join(work, "subtitle_preview.mp4")
     ass_path = os.path.join(work, "sub.ass")
     with open(ass_path, "w", encoding="utf-8") as f:
-        f.write(build_ass(plan, W, H))
+        f.write(build_ass(plan, W, H, anim_p, torn))
 
     use_second = bool(push_windows(plan)) or bool(doc_windows(plan))
     clip_offset = 2 if use_second else 1
     clips, clip_paths = video_clips(plan, clip_offset, W, H)
     img_offset = clip_offset + len(clip_paths)
-    pre, last = video_fx_chain(plan, W, H, img_offset, clips)
-    _, img_paths = image_layers(plan, img_offset, W, H)
+    framed = torn_framed_images(plan, W, H, work) if torn else None
+    _, img_paths = image_layers(plan, img_offset, W, H, framed)
+    torn_papers = torn_paper_layers(plan, W, H, work) if torn else []
+    paper_offset = img_offset + len(img_paths)
+    paper_inputs = [(s, e, kind, paper_offset + i) for i, (s, e, kind, _) in enumerate(torn_papers)]
+    pre, last = video_fx_chain(plan, W, H, img_offset, clips, anim_p,
+                               torn=torn, papers=paper_inputs, paper_offset=paper_offset,
+                               framed=framed)
 
     def clip_args():
         return [a for p in clip_paths for a in ("-i", p)]
@@ -1688,6 +2314,14 @@ def main():
         args = []
         for p in img_paths:
             args += ["-loop", "1", "-framerate", "30", "-t", "%.3f" % duration, "-i", p]
+        return args
+
+    def paper_args():
+        args = []
+        for ps, pe, kind, p in torn_papers:
+            # 口播细线数量多（每条字幕一张），只按本句时长给帧，避免整片时长空转解码
+            dur = max(0.04, float(pe) - float(ps)) if kind == "caption_line" else duration
+            args += ["-loop", "1", "-framerate", "30", "-t", "%.3f" % dur, "-i", p]
         return args
 
     if a.stills:
@@ -1713,6 +2347,7 @@ def main():
             cmd += ["-i", src]
         cmd += clip_args()
         cmd += image_args()
+        cmd += paper_args()
         cmd += ["-filter_complex", chain,
                 "-map", "[v]", "-fps_mode", "vfr", os.path.join(outdir, "kf_%02d.jpg")]
         p = subprocess.run(cmd, capture_output=True, text=True)
@@ -1749,11 +2384,12 @@ def main():
         cmd += ["-i", src]
     cmd += clip_args()
     cmd += image_args()
+    cmd += paper_args()
     maps = []
     head = "%s[%s]ass=%s[v]" % (pre or "", last or "0:v", ass_path)
     if wav:
         cmd += ["-i", wav]
-        wav_idx = img_offset + len(img_paths)
+        wav_idx = paper_offset + len(torn_papers)
         chain = head + ";[%d:a]volume=%.2f[s]" % (wav_idx, a.sfx_volume)
         chain += ";[0:a][s]amix=inputs=2:duration=first:normalize=0[a]" if has_audio else ";[s]apad[a]"
         maps = ["-map", "[v]", "-map", "[a]"]
@@ -1762,19 +2398,13 @@ def main():
         maps = ["-map", "[v]"] + (["-map", "0:a?"] if has_audio else [])
     cmd += ["-filter_complex", chain] + maps + ["-c:v", "libx264", "-crf", "18", "-preset", "fast",
                                              "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-                                             "-movflags", "+faststart", preview]
+                                             "-movflags", "+faststart", output]
     p = subprocess.run(cmd, capture_output=True, text=True)
-    if p.returncode != 0:
-        shutil.rmtree(work, ignore_errors=True)
-        sys.exit("ffmpeg 渲染失败:\n" + p.stderr[-3000:])
-    try:
-        render_chapter_progress(plan, preview, output)
-    except RuntimeError as e:
-        shutil.rmtree(work, ignore_errors=True)
-        sys.exit(str(e))
     shutil.rmtree(work, ignore_errors=True)
+    if p.returncode != 0:
+        sys.exit("ffmpeg 渲染失败:\n" + p.stderr[-3000:])
 
-    print("已输出: %s  (%dx%d, %.1fs，字幕花字＋章节进度条）" % (output, W, H, duration))
+    print("已输出: %s  (%dx%d, %.1fs)" % (output, W, H, duration))
     print("%-13s %-14s %-8s %-12s %-7s %-8s %-14s %s" % (
         "时间", "样式", "字体", "字幕动效", "位置", "字色", "音效", "文案"))
     for it in items:
@@ -1795,7 +2425,8 @@ def main():
             cs["font"] if cs else (it.get("font") or DEFAULT_FONT.get(kind, "heavy")),
             "none" if cs else it.get("anim", "none"),
             it.get("pos") or ("bottom" if kind == "caption" else DEFAULT_POS.get(kind, "center")),
-            cs["text_color"] if cs else (it.get("text_color") or DEFAULT_COLOR.get(kind, "#FFFFFF")),
+            TORN_INK_HEX if (torn and it.get("_style") == "结尾") else
+            (cs["text_color"] if cs else (it.get("text_color") or DEFAULT_COLOR.get(kind, "#FFFFFF"))),
             sfx, label))
 
 

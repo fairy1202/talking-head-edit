@@ -94,7 +94,9 @@ def auto_number(chapters):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="按固定风格给视频添加章节进度条")
+    ap = argparse.ArgumentParser(description="按所选风格包给视频添加章节进度条")
+    ap.add_argument("--style-pack", choices=["质感", "撕纸感"], default="质感",
+                    help="风格包：质感＝72px 磨砂条；撕纸感＝116px 撕纸带（默认质感）")
     ap.add_argument("--input", required=True, help="输入视频路径")
     ap.add_argument("--chapters", required=True, help="章节: '名称:起始秒,...' 或 '@chapters.json'")
     ap.add_argument("--output", help="输出视频路径，默认在输入同目录追加 _章节进度条")
@@ -107,6 +109,21 @@ def main():
     ap.add_argument("--no-numbering", action="store_true",
                     help="关闭自动章节编号（默认按成片风格自动加 'N. ' 前缀）")
     args = ap.parse_args()
+
+    if args.style_pack == "撕纸感":
+        if args.position == "bottom":
+            sys.exit("撕纸感进度条按锁定规格仅支持顶部（上缘齐平、下缘毛边），不支持 --position bottom")
+        if args.played_color != "black@0.48":
+            sys.exit("撕纸感进度条样式锁定，不支持 --played-color")
+        from add_torn_progress_bar import main as torn_main
+        torn_argv = ["--input", args.input, "--chapters", args.chapters, "--avatar", args.avatar]
+        if args.output:
+            torn_argv += ["--output", args.output]
+        if args.font:
+            torn_argv += ["--font", args.font]
+        if args.no_numbering:
+            torn_argv += ["--no-numbering"]
+        return torn_main(torn_argv)
 
     exe = get_ffmpeg()
     src = os.path.abspath(args.input)
@@ -159,9 +176,16 @@ def main():
             tf = os.path.join(tmp, f"label_{i}.txt")
             with open(tf, "w", encoding="utf-8") as fh:
                 fh.write(name)
+            # 当前章高亮 0.2s 缓入/缓出，避免章节切换时文字亮度硬跳
+            alpha_expr = (
+                f"if(lt(t,{s:.3f}),0.85,"
+                f"if(lt(t,{s + 0.2:.3f}),0.85+0.15*(t-{s:.3f})/0.2,"
+                f"if(lt(t,{e:.3f}),1,"
+                f"if(lt(t,{e + 0.2:.3f}),1-0.15*(t-{e:.3f})/0.2,0.85))))"
+            )
             parts.append(
                 f"drawtext=fontfile='{font}':textfile='{tf}':fontsize={fontsize}:"
-                f"fontcolor=white:alpha='if(between(t,{s:.3f},{e:.3f}),1,0.85)':"
+                f"fontcolor=white:alpha='{alpha_expr}':"
                 f"shadowcolor=black@0.15:shadowx=1:shadowy=1:x={x + text_offset:.1f}:y={text_y}"
             )
         fc = (
