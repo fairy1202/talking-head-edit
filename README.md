@@ -59,6 +59,8 @@ talking-head-edit/
 ├── README.md
 ├── assets/
 │   ├── caption_style_reference.png       # 「固定口播条」参考截图
+│   ├── hook_bighead_quality.jpg          # 「大头伸出」质感·粉边版参考画面
+│   ├── hook_bighead_torn.jpg             # 「大头伸出」撕纸感·白边版参考画面
 │   └── cartoon-avatar.png                # 章节进度条默认卡通游标
 ├── references/
 │   ├── style_whitelist.md                # 15 个样式参数速查
