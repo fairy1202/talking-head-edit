@@ -1348,7 +1348,8 @@ def torn_paper_png(kind, W, H, path):
     pad = max(4, int(round(16 * s)))
     if kind == "panel_numbered":
         pw = int(round(float(TEXT_STYLES["编号说明卡"]["panel_width"]) * W / 2) * 2)
-        y0, y1 = int(round(42 * s)), int(round(1038 * s))
+        # 左侧纸片底部铺满画面底边（原先到 1038 会漏出 42px 原视频，形成底缝）
+        y0, y1 = int(round(42 * s)), H
         patch, off = _torn_patch(pw, y1 - y0, {"right"}, TORN_CREAM, 31, pad=pad)
         _torn_paste_shadowed(canvas, patch, -off, y0 - off,
                              shadow=(int(round(12 * s)), int(round(10 * s)), 105))
