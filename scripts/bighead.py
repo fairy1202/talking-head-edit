@@ -193,6 +193,78 @@ def _dilate(a, r):
     return np.asarray(back).astype(np.float32) / 255.0
 
 
+def _dilate_bool(a, r):
+    """布尔掩膜方形膨胀（r 像素）。"""
+    out = a.copy()
+    for _ in range(int(r)):
+        p = out.copy()
+        p[1:, :] |= out[:-1, :]
+        p[:-1, :] |= out[1:, :]
+        p[:, 1:] |= out[:, :-1]
+        p[:, :-1] |= out[:, 1:]
+        out = p
+    return out
+
+
+def _erase_bool(a, r):
+    return ~_dilate_bool(~a, r)
+
+
+def _clean_bg_leak(frame_rgb, a, sc, y_max, lum_thr=0.28, sat_thr=0.13, min_area=150.0):
+    """清理抠像掩膜里混入的背景色块（椅子背、窗、墙等「亮且低饱和」区域）。
+
+    只删除同时满足：位于头部/肩部区（y < y_max）、平滑后偏亮且低饱和、且与掩膜外部相连的连通块；
+    深色头发（暗）、皮肤与彩色衣服（饱和度高）不受影响；被人物包围的亮块（眼白等）不连外部，不会被删。
+    """
+    H, W = a.shape
+    fa = frame_rgb.astype(np.float32) / 255.0
+    lum = _blur(fa.mean(axis=2), 4.0 * sc, half=True)
+    sat = _blur(fa.max(axis=2) - fa.min(axis=2), 4.0 * sc, half=True)
+    ab = a > 0.5
+    cand = ab & (lum > lum_thr) & (sat < sat_thr)
+    ymax = int(min(H, max(0, y_max)))
+    if ymax < H:
+        cand[ymax:, :] = False
+    if not cand.any():
+        return a
+    seed = cand & _dilate_bool(~ab, max(1, int(round(3 * sc))))
+    seen = np.zeros_like(cand)
+    out = ab.copy()
+    removed = 0
+    min_px = max(8, int(round(min_area * sc * sc)))
+    ys, xs = np.where(seed)
+    for y0, x0 in zip(ys.tolist(), xs.tolist()):
+        if seen[y0, x0]:
+            continue
+        stack = [(y0, x0)]
+        seen[y0, x0] = True
+        comp = []
+        while stack:
+            y, x = stack.pop()
+            comp.append((y, x))
+            if y > 0 and cand[y - 1, x] and not seen[y - 1, x]:
+                seen[y - 1, x] = True
+                stack.append((y - 1, x))
+            if y + 1 < H and cand[y + 1, x] and not seen[y + 1, x]:
+                seen[y + 1, x] = True
+                stack.append((y + 1, x))
+            if x > 0 and cand[y, x - 1] and not seen[y, x - 1]:
+                seen[y, x - 1] = True
+                stack.append((y, x - 1))
+            if x + 1 < W and cand[y, x + 1] and not seen[y, x + 1]:
+                seen[y, x + 1] = True
+                stack.append((y, x + 1))
+        if len(comp) >= min_px:
+            for y, x in comp:
+                out[y, x] = False
+            removed += len(comp)
+    if removed:
+        k = max(1, int(round(2 * sc)))
+        out = _erase_bool(_dilate_bool(out, k), k)
+        return out.astype(np.float32)
+    return a
+
+
 def _scale_into(im, S, ox, oy, W, H, resample=Image.Resampling.LANCZOS):
     """把整帧按 S 放大、平移 (ox,oy) 贴到 W×H 画布（画布外裁掉），RGB/RGBA 均可。"""
     rgba = (im.mode == "RGBA")
@@ -344,6 +416,8 @@ class HookRenderer:
         raw = raw if prev is None else (0.62 * raw + 0.38 * prev)
         self.prev_raw = raw
         a = (raw > 0.60).astype(np.float32)
+        # 清理掩膜里混入的背景（椅子背/窗/墙等亮灰中性色块；只删与轮廓外部相连的）
+        a = _clean_bg_leak(np.asarray(frame), a, sc, (self.uncut - oy) / max(1e-6, S))
         # 内缩 5px，去掉抠像边缘带出的亮背景白边
         a = 1.0 - _dilate_full(1.0 - a, 5.0 * sc)
         a = _blur(a, 1.0 * sc, half=False)
