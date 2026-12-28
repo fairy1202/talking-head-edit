@@ -74,6 +74,7 @@ talking-head-edit/
 └── scripts/
     ├── analyze_video.py                  # 探片：时长/画幅/亮度/主色/缩略图
     ├── render_preview.py                 # 方案校验、文案稿、截图与预览渲染（含 --style-pack）
+    ├── render_stills_windowed.py         # 关键画面窗口化渲染（只截取每个截图点附近几秒，速度快）
     ├── bighead.py                        # 「大头伸出」开头钩子逐帧抠像合成
     ├── personmask_batch.swift            # macOS Vision 批量人像分割 + 人脸框（bighead.py 自动编译）
     ├── chapter_overlay.py                # 章节划分解析 + 截图按时间点叠加章节进度条
@@ -123,6 +124,8 @@ python3 <skill-dir>/scripts/analyze_video.py --input "/绝对路径/视频.mp4"
 
 用你常用的转写工具拿到逐句文稿与时间点（例如 WorkBuddy 的 `AudioTranscribe`，或剪映 / SRT）。
 
+**固定署名与结尾**：博主署名固定为「雨小洛」，视频结尾口播固定为「我是雨小洛，我们下期视频见」，最后两句字幕固定为「我是雨小洛」「我们下期视频见」。转写或文案中出现「于小洛」「宇小洛」「雨晓洛」「雨小络」「下期见」等写法时，一律自动纠正为固定写法；「雨小洛」三个字不得写错。
+
 ### 3. 写方案 JSON
 
 只写内容字段，不写任何外观参数：
@@ -171,12 +174,14 @@ python3 <skill-dir>/scripts/render_preview.py --plan plan.json --apply-text "文
 ### 6. 出关键画面截图（等用户确认）
 
 ```bash
-python3 <skill-dir>/scripts/render_preview.py --plan plan.json --stills "关键画面"
+python3 <skill-dir>/scripts/render_stills_windowed.py --plan plan.json --stills "关键画面"
 # 指定时间点
-python3 <skill-dir>/scripts/render_preview.py --plan plan.json --stills "关键画面" --stills-times "3.0,27.8,67.8"
+python3 <skill-dir>/scripts/render_stills_windowed.py --plan plan.json --stills "关键画面" --stills-times "3.0,27.8,67.8"
 ```
 
 输出每个样式段「文字已全部出现」的代表帧与拼图 `contact.jpg`；每张截图都按该帧时间点叠加所选风格包的章节进度条（当前章高亮、已播区间、头像游标位置与成片一致）。此步骤只出图，不修改视频。
+
+**窗口化渲染（固定做法）**：`render_stills_windowed.py` 只为每个截图时间点截取附近几秒（默认前 3 秒、后 1 秒），窗口里只保留该时刻生效的字幕、花字与联动画面效果，完成动效后取一帧，最后按原视频真实时间点叠章节进度条；不会把整段视频放进上百个图层的完整滤镜图。字幕很多时也不会卡住整段。开头「大头伸出」必须从 0 秒开始并保持至少 5 秒，遇到它时自动按原片从 0 秒渲染完整钩子段；固定署名核对可加 `--extra-times "358.6,359.5"`。旧的 `render_preview.py --stills` 仍保留，但会跑整段滤镜图、字幕多时很慢，关键画面一律改用新脚本。
 
 ### 7. 用户确认后只渲染一个合并视频
 

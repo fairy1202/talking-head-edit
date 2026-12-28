@@ -2491,7 +2491,7 @@ def main():
     ap.add_argument("--allow-legacy", action="store_true",
                     help="仅用于重渲染样式白名单锁定前的旧方案；新方案一律强制白名单")
     ap.add_argument("--stills", default=None, metavar="DIR",
-                    help="只输出带剪辑效果的关键画面截图到 DIR，不渲染视频（剪前确认用）")
+                    help="只输出带剪辑效果的关键画面截图到 DIR，不渲染视频（旧入口：整段滤镜图，字幕多时很慢；推荐用 scripts/render_stills_windowed.py）")
     ap.add_argument("--stills-times", default=None,
                     help="手动指定关键画面时间点，逗号分隔；不填则按每个样式段自动挑")
     ap.add_argument("--no-progress", action="store_true",
@@ -2628,7 +2628,8 @@ def main():
         expr = "+".join("eq(n\\,%d)" % n for n in frames)
         chain = "%s[%s]fps=%.0f,select='%s',ass=%s,setpts=PTS-STARTPTS[v]" % (
             pre or "", last or "0:v", fps, expr, ass_path)
-        cmd = [exe, "-v", "error", "-y", "-i", src]
+        # 大量撕纸图层会创建很多自动缩放滤镜；限制滤镜线程，避免超出系统线程上限（EAGAIN）
+        cmd = [exe, "-v", "error", "-y", "-filter_complex_threads", "1", "-filter_threads", "1", "-i", src]
         if use_second:
             cmd += ["-i", src]
         cmd += clip_args()
@@ -2678,7 +2679,8 @@ def main():
                 wf.setframerate(SR)
                 wf.writeframes(pcm.tobytes())
 
-    cmd = [exe, "-v", "error", "-y", "-i", src]
+    # 大量撕纸图层会创建很多自动缩放滤镜；限制滤镜线程，避免超出系统线程上限（EAGAIN）
+    cmd = [exe, "-v", "error", "-y", "-filter_complex_threads", "1", "-filter_threads", "1", "-i", src]
     if use_second:
         cmd += ["-i", src]
     cmd += clip_args()
