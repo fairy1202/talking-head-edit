@@ -32,7 +32,7 @@
 | 说明文字 | `kind=emphasis` | `text_color=#F7EBCB`，无卡片；小圆点＋前半细体、后半特黑体（`\|` 分隔），`y=0.28`、`gap=0.15`、`size=1.0`。**1 行单侧（默认左侧 x=0.05、可用宽 0.36）；2 行及以上自动双侧分列**：偶数行左列 x=0.05、奇数行右列 x=0.65，两列均左对齐、单侧可用宽 0.27，同侧按序向下排，按 `item_starts` 逐条上滑。`pos` 可写 `both` 强制双侧，或 `left`/`right`/`center` 强制单侧；`y` 调首行高度 |
 | 上下分行标题 | `kind=title2` | `small=40`, `big=76`, `text_color=#F6EBC7`, `anim=grow` |
 | 大字强调 | 两条 `kind=key` | `font=heavy`, `anim=grow`, `text_color=#FFFFFF`, `text_alpha=0.5`（50% 透明）, `outline_color=#9A9A96`, `outline=1.6`（灰细描边）, `size=2.89`, `y=0.5`，左 `x=0.19/pos=left`、右 `x=0.81/pos=right` |
-| 结尾 | `kind=key` | `font=heavy`, `anim=grow`, `text_color=#FFFFFF`, `text_alpha=0.5`（50% 透明）, `outline_color=#9A9A96`, `outline=1.6`（灰细描边）, `size=1.615`, `x=0.5`, `y=0.085`, `letter_spacing=60`；压在米白 `#F1E6D8` 底色上。**撕纸感**：满屏米白撕纸底，字改深藏青 `#2A2F4C` 不透明、无描边 |
+| 结尾 | `kind=key` | `font=heavy`, `anim=grow`, `text_color=#FFFFFF`, `text_alpha=0.5`（50% 透明）, `outline_color=#9A9A96`, `outline=1.6`（灰细描边）, `size=1.615`, `x=0.5`, `y=0.085`, `letter_spacing=60`；压在米白 `#F1E6D8` 底色上。**撕纸感**：满屏米白撕纸底，字改深藏青 `#2A2F4C` 不透明、无描边；文字均分到圆头像左右两侧、与圆心同高（左 `x=1/6`、右 `x=5/6`、`y=0.53`），四字「谢谢观看」为左「谢谢」、右「观看」 |
 | 居中图片 | `kind=image` | `image_scale=0.60`, `image_max_h=0.72`；**不生成 ASS 文字**（`text` 只作标注），唯一图片素材字段 `image`（绝对路径、文件必须存在，同一路径多段自动 `split` 复用一路输入）；图片按原亮度居中叠加，主画面 `dim=0.6` 压暗 |
 | 显示md文档 | `kind=mddoc` | 不生成普通花字：`md` 指定的 .md 文本用 `F_mono`（等宽）＋行号绘制，`\clip` 固定视窗、`\move` 整段匀速上移；标题栏只显示文件名（无 `[MD]` 徽章，圆角＋更浅细边框＋上部左侧圆角阴影＋矮标题栏）；`text` 只作方案标注；深藏青 `#2A2F4C` 字，行高 27（1080p 基准） |
 | 视频讲解 | `kind=videodoc` | 不生成普通花字：`title` 用 `F_regular` 画在标题栏（深藏青 `#2A2F4C`，自动缩字号适配圆窗左侧可用宽）；`clip` 作为额外 `-i` 输入（同一路径多段复用一路），按 contain 缩放到内容区并居中后由 ffmpeg `overlay` 叠在满屏纸面上、圆窗之下，段落外不显示；`text` 只作方案标注；满屏几何、标题栏、圆窗、留白均为锁定预设 |

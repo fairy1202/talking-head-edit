@@ -35,7 +35,7 @@ plan.json 结构（新方案只允许写 style 名字，不写字体/颜色/动�
   上下分行标题   → 压暗衬字（dim 0.6）
   大字强调       → 缩幅底色带（inset 0.80 / 原画面压暗 0.45 / 严格居中叠一层当前画面），白字 50% 透明＋灰色细描边
   结尾           → 圆形居中像（circle 0.62 / #F1E6D8 / circle_dim 0.78，圆顶低于顶部大字）；白字 50% 透明＋灰色细描边
-                   （撕纸感：满屏米白撕纸底＋深藏青字 #2A2F4C，无描边）
+                   （撕纸感：满屏米白撕纸底＋深藏青字 #2A2F4C，无描边；文字均分到圆头像左右两侧、与圆心同高）
   居中图片       → 压暗衬字（dim 0.6）＋图片素材层：图片等比缩到 60% 画幅宽（高不过 0.72H）严格居中叠加，
                    主画面压暗衬托；方案里写 image（图片绝对路径），text 只作方案标注、不烧成字幕
   显示md文档     → 文档窗口（doc 0.80 / doc_h 0.76 / doc_y 0.10 / #F1E6D8 / pip 0.14）：米白满屏底、
@@ -2217,6 +2217,26 @@ def build_ass(plan, W, H, a=None, torn=False):
         if it.get("letter_spacing"):
             tags += "\\fsp%.0f" % (float(it["letter_spacing"]) * s)
 
+        if torn and it.get("_style") == "结尾":
+            # 撕纸感结尾：避开顶部章节进度条，把文字均分到圆头像左右两侧，
+            # 与圆心同高；四字「谢谢观看」即左侧「谢谢」、右侧「观看」。
+            plain = text.replace("\\N", "")
+            cut = (len(plain) + 1) // 2
+            for side_x, part in ((1 / 6 * W, plain[:cut]), (5 / 6 * W, plain[cut:])):
+                if not part:
+                    continue
+                side_y = 0.53 * H
+                side_pos = "\\an5\\pos(%.0f,%.0f)" % (side_x, side_y)
+                if anim.startswith("slide"):
+                    side_pos = slide_tags(anim, side_x, side_y, s, 5, a)
+                elif scale_tags(anim, a):
+                    side_pos += scale_tags(anim, a) + fade_tag(a, a["key_fade"], no_out=True)
+                elif anim != "type":
+                    side_pos += fade_tag(a, a["key_fade"], no_out=True)
+                lines.append("Dialogue: 0,%s,%s,F_%s,,0,0,0,,{%s%s}%s" % (
+                    ass_time(start), ass_time(end), font, tags, side_pos, part))
+            continue
+
         if kind == "caption":
             # 落点与字号由 caption_geometry 统一计算（与撕纸细线共用，保证线跟字走）
             an, x, y, size, _ctext = caption_geometry(it, plan, W, H, s, platform)
@@ -2328,7 +2348,7 @@ def export_text_plan(plan, out, src_name=None, style_pack="质感"):
         "| 说明文字 | 长句解释、分步骤、总结 | 压暗衬字（1 行单侧，多行可分列两侧） |",
         "| 上下分行标题 | 章节、概念标题（上行小字＋下行大字） | 压暗衬字 |",
         "| 大字强调 | 左右两组短字概括 | 缩幅压暗衬底（原画面压暗 45%＋中央叠一层当前画面）；白字 50% 透明＋灰细描边 |",
-        ("| 结尾 | 结尾大字 | 圆形居中像，满屏米白 `#F1E6D8` 撕纸底；深藏青字 `#2A2F4C` |"
+        ("| 结尾 | 结尾大字 | 圆形居中像，满屏米白 `#F1E6D8` 撕纸底；深藏青字 `#2A2F4C` 均分到圆头像左右两侧、与圆心同高 |"
          if style_pack == "撕纸感" else
          "| 结尾 | 结尾大字 | 圆形居中像，底色 `#F1E6D8`；白字 50% 透明＋灰细描边 |"),
         "| 居中图片 | 重点展示一张图片（方案 A：压暗＋中央 60%） | 压暗衬字；图片素材层严格居中叠加 |",
@@ -2339,7 +2359,7 @@ def export_text_plan(plan, out, src_name=None, style_pack="质感"):
          + ("金句底幕：画面压暗 55%＋模糊，逐行暖白撕纸便签条＋深藏青字，纸条随文字轻落淡入"
             if style_pack == "撕纸感" else
             "金句底幕：画面压暗 42%＋轻模糊，居中白色特黑体大字＋柔和投影＋上方奶油短线，淡入轻放大")),
-        "", "> 撕纸感风格包下：编号说明卡/大字强调/结尾/显示md文档/视频讲解换成撕纸纸面（满屏纸底、撕边、无视频标题栏），结尾大字改深藏青字；说明文字每行垫暖白便签纸条（深藏青字）；上下分行标题下方加撕纸横带；居中图片垫四边撕边拍立得纸衬；固定口播条改为白字＋文字下方暖白撕纸细线；大头伸出改为米白撕纸底＋整头肩膀贴纸＋撕纸白边（不开洞口）；金句改为逐行暖白撕纸便签条＋深藏青字。详见 `references/style_packs.md`。"
+        "", "> 撕纸感风格包下：编号说明卡/大字强调/结尾/显示md文档/视频讲解换成撕纸纸面（满屏纸底、撕边、无视频标题栏），结尾大字改深藏青字并均分到圆头像左右两侧、与圆心同高；说明文字每行垫暖白便签纸条（深藏青字）；上下分行标题下方加撕纸横带；居中图片垫四边撕边拍立得纸衬；固定口播条改为白字＋文字下方暖白撕纸细线；大头伸出改为米白撕纸底＋整头肩膀贴纸＋撕纸白边（不开洞口）；金句改为逐行暖白撕纸便签条＋深藏青字。详见 `references/style_packs.md`。"
         if style_pack == "撕纸感" else "> 画面外观按「质感」风格包执行，详见 `references/style_whitelist.md`。",
         "", "## 二、花字文本（按时间顺序）", "",
         "> 直接改「文本」列；换行写 `<br>`，`说明文字` 里细体/粗体用 `|` 分隔。改完告诉我再出图片。", "",
@@ -2616,7 +2636,10 @@ def main():
         cmd += paper_args()
         cmd += hook_args()
         cmd += ["-filter_complex", chain,
-                "-map", "[v]", "-fps_mode", "vfr", os.path.join(outdir, "kf_%02d.jpg")]
+                "-map", "[v]", "-fps_mode", "vfr"]
+        if a.stills_times and len(picks) == 1:
+            cmd += ["-frames:v", "1"]
+        cmd += [os.path.join(outdir, "kf_%02d.jpg")]
         p = subprocess.run(cmd, capture_output=True, text=True)
         shutil.rmtree(work, ignore_errors=True)
         if p.returncode != 0:
