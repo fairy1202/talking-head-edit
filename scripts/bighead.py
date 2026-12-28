@@ -26,24 +26,27 @@ from PIL import Image, ImageEnhance, ImageFilter
 HERE = os.path.dirname(os.path.abspath(__file__))
 SWIFT_SRC = os.path.join(HERE, "personmask_batch.swift")
 
-# ---- 1120/1080p 基准几何（按 min(W/1920, H/1080) 等比缩放）----
-HEAD_TOP = 248.0        # 头顶发顶落点 y（1080p 基准，圆窗顶 392 上方 144px）
-HEAD_W_TARGET = 650.0   # 缩放后头部（发丝最宽）目标宽度
-CIRCLE_CY = 752.0       # 圆窗圆心 y
-CIRCLE_R = 360.0        # 圆窗半径
-UNCUT_Y = 588.0         # 未裁线：该行以上不参与圆形裁切（仅头部）
-UNCUT_OFF = UNCUT_Y - HEAD_TOP   # 未裁线在头顶下方 340px
+# ---- 1080p 基准几何（按 min(W/1920, H/1080) 等比缩放）----
+HEAD_TOP = 248.0        # 头顶发顶落点 y（1080p 基准）
+HEAD_W_TARGET = 560.0   # 缩放后头部（发丝最宽）目标宽度
+CIRCLE_CY = 650.0       # 圆窗圆心 y（有锚点时按未裁线动态对齐洞口底边）
+CIRCLE_R = 380.0        # 圆窗半径
+HOLE_LIP = 28.0         # 洞口底边相对未裁线上移量（撕纸毛边余量 + 洞底对齐）
+SHOULDER_PAD = 0.12     # 未裁线（肩膀露出量）：下巴下方 = 该系数 × 缩放后头宽
+UNCUT_Y = 1057.0        # 未裁线兜底值（无锚点时用）
 CAPTION_TOP = 902.0     # 1080p 固定口播条字幕顶（y=H-150s、字高 56s、视觉顶 = 930-28），贴纸底边必须让开它
+FADE_LEN = 0.18         # 质感：肩膀下缘柔化淡出长度 = 该系数 × 缩放后头宽
+TORN_AMP = 22.0         # 撕纸感：肩膀下缘撕纸毛边幅度（px，1080p 基准）
 
 # ---- 整体运动（1080p 基准，位移按 sc 等比）----
 # 「圆窗＋探出的头＋描边/白边＋投影」当一张贴纸整体做 缩放(绕圆窗圆心) + 垂直位移 + 透明度：
 # 进入（回弹放大落位）→ 停留（持续缩小并向上移动，始终不挡字幕）→ 退出（加速缩小上移并淡出）
-BASE_K = 0.82           # 落位缩放：整块缩到 0.82，圆窗底边 867 < 字幕顶 902
-BASE_DY = -180.0        # 落位上移（px）
+BASE_K = 0.82           # 落位缩放：整块缩到 0.82
+BASE_DY = -168.0        # 落位上移（px）：落位贴纸底边约 830、头顶约 152，让开字幕与顶部进度条
 ENTER_K = 0.80          # 入场起始：比落位再小 20%
-ENTER_DY = -95.0        # 入场起始：比落位再高 95px
+ENTER_DY = -72.0        # 入场起始：比落位再高 72px
 ENTER_BACK = 1.70158    # 落位回弹幅度（back-out）
-ENTER_OVERSHOOT = 1.028 # 回弹峰值放大系数（底边最高到约 873，仍不碰字幕）
+ENTER_OVERSHOOT = 1.02  # 回弹峰值放大系数（底边最高约 840，仍不碰字幕）
 HOLD_K = 0.90           # 停留期间缩到落位的 90%
 HOLD_DY = -50.0         # 停留期间再上移 50px
 EXIT_K = 0.78           # 退出缩到落位的 78%
@@ -302,23 +305,45 @@ def motion_at(t, T, sc):
 
 # ------------------------------------------------------------------ 逐帧合成
 class HookRenderer:
-    def __init__(self, W, H, style_pack, S, ox, oy):
+    def __init__(self, W, H, style_pack, S, ox, oy, uncut=None, hw_out=None):
         self.W, self.H = W, H
         self.style_pack = style_pack
         self.torn = (style_pack == "撕纸感")
         self.S, self.ox, self.oy = S, ox, oy
         sc = min(W / 1920.0, H / 1080.0)
         self.sc = sc
-        self.cx, self.cy, self.r = W / 2.0, CIRCLE_CY * sc, CIRCLE_R * sc
-        self.uncut = UNCUT_Y * sc
+        self.cx, self.r = W / 2.0, CIRCLE_R * sc
+        self.uncut = float(uncut) if uncut is not None else UNCUT_Y * sc
+        self.hw = float(hw_out) if hw_out is not None else HEAD_W_TARGET * sc
+        # 圆窗底边对齐未裁线：洞口（r+8）底边在未裁线上方 20px，肩膀毛边不会露出洞口残片
+        self.cy = (self.uncut - (CIRCLE_R + HOLE_LIP) * sc) if uncut is not None else CIRCLE_CY * sc
         yy = np.arange(H, dtype=np.float32)[:, None]
         xx = np.arange(W, dtype=np.float32)[None, :]
         self.yy, self.xx = yy, xx
         dist = np.sqrt((xx - self.cx) ** 2 + (yy - self.cy) ** 2)
         soft = max(1.2, 1.6 * sc)
         self.cm = np.clip((self.r - dist) / soft + 0.5, 0, 1).astype(np.float32)
-        self.above = (yy < self.uncut).astype(np.float32)
-        self.ramp_stroke = np.clip((self.uncut + 30 * sc - yy) / (44.0 * sc), 0, 1).astype(np.float32)
+        # 整头+肩膀抠像区（bust）：未裁线＝下巴下方 SHOULDER_PAD×头宽（整个头+一点肩膀不裁切）
+        if self.torn:
+            # 撕纸感：下缘撕纸毛边（1D 噪声，沿 x 固定），白边沿整块外轮廓走
+            rng = np.random.default_rng(37)
+            x = np.arange(W, dtype=np.float32)
+            n = np.zeros(W, dtype=np.float32)
+            for wl, amp in ((190.0, 1.0), (74.0, 0.55), (26.0, 0.30), (9.0, 0.18)):
+                k = max(2, int(round(wl * sc)))
+                pts = rng.normal(0, 1, max(2, W // k + 2)).astype(np.float32)
+                xi = np.linspace(0, len(pts) - 1, W)
+                n += amp * np.interp(xi, np.arange(len(pts)), pts)
+            n = n / max(1e-3, float(np.abs(n).max())) if np.abs(n).max() > 0 else n
+            ycut = self.uncut + TORN_AMP * sc * n[None, :]
+            self.bust = np.clip((ycut - yy) / max(1.0, 1.6 * sc), 0, 1).astype(np.float32)
+            self.fade_full = None
+        else:
+            # 质感：整头+肩膀抠像区裁到未裁线，底部整块贴纸（圆窗画面＋人＋描边）统一柔化淡出
+            self.bust = (yy < self.uncut).astype(np.float32) * np.ones((1, W), dtype=np.float32)
+            fade = max(8.0, FADE_LEN * self.hw)
+            t = np.clip((self.uncut - yy) / fade, 0, 1)
+            self.fade_full = ((t * t * (3.0 - 2.0 * t)).astype(np.float32)) * np.ones((1, W), dtype=np.float32)
         self.prev_raw = None
         # 粉笔颗粒
         self.n_low = _smooth_noise(H, W, max(2, int(round(90 * sc))), 1.0, 72)
@@ -353,7 +378,6 @@ class HookRenderer:
                        + 0.6 * _smooth_noise(H, W, max(2, int(round(19 * sc))), 1.0, 99)
                        + 0.35 * _smooth_noise(H, W, max(2, int(round(3 * sc))), 1.0, 100)).astype(np.float32)
         self.halo_tex = np.asarray(_paper_surface(W, H, TORN_PAPER, 102)).astype(np.float32)
-        self.yramp = np.clip((self.uncut + 6 * sc - self.yy) / (44.0 * sc), 0, 1).astype(np.float32)
 
     def process(self, frame, mask_img, t=0.0, T=None):
         W, H, S, ox, oy, sc = self.W, self.H, self.S, self.ox, self.oy, self.sc
@@ -445,14 +469,17 @@ class HookRenderer:
         small = content.resize((bw, bh), Image.Resampling.BILINEAR)
         small = ImageEnhance.Brightness(small).enhance(0.15)
         small = small.filter(ImageFilter.GaussianBlur(max(0.5, 13.0 * sc / 4.0)))
-        # 贴纸：圆内画面 + 抠像大头（圆内 + 未裁线以上不裁切）+ 粉色粉笔边
-        vis2 = vis * np.maximum(self.cm, self.above)
+        # 贴纸：圆内画面 + 抠像整头/肩膀（圆内 + 未裁线以上不裁切）+ 粉色粉笔边
+        vis2 = vis * np.maximum(self.cm, self.bust)
         st = content.convert("RGBA")
         st.putalpha(Image.fromarray((np.clip(self.cm, 0, 1) * 255).astype(np.uint8)))
         cut = cutout.copy()
         cut.putalpha(Image.fromarray((np.clip(vis2, 0, 1) * 255).astype(np.uint8)))
         st.alpha_composite(cut)
         st.alpha_composite(self._chalk(vis2))
+        if self.fade_full is not None:
+            al = np.asarray(st.getchannel("A")).astype(np.float32) * self.fade_full
+            st.putalpha(Image.fromarray(np.clip(al, 0, 255).astype(np.uint8), "L"))
         return None, small, st
 
     def _chalk(self, vis):
@@ -464,7 +491,7 @@ class HookRenderer:
         tex = 0.62 + 0.38 * self.n_mid + 0.24 * self.n_low + 0.30 * self.n_fine
         a = band * np.clip(tex, 0, 1)
         a = np.clip((a - 0.14) / 0.52, 0, 1)
-        a = a * (242.0 / 255.0) * self.ramp_stroke
+        a = a * (242.0 / 255.0)
         a_img = Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8), "L").filter(
             ImageFilter.GaussianBlur(max(0.4, 0.9 * sc)))
         rgba = Image.new("RGBA", (W, H), PINK + (0,))
@@ -482,8 +509,8 @@ class HookRenderer:
         ov = Image.new("RGBA", (W, H), self.rim_color + (0,))
         ov.putalpha(Image.fromarray((np.clip(self.rim_alpha, 0, 1) * 255).astype(np.uint8)))
         st.alpha_composite(ov)
-        # 抠像大头：洞口内是原画面，越出洞口压在纸面上；未裁线以上不裁切
-        vis2 = vis * np.maximum(self.hole, self.above)
+        # 抠像整头/肩膀：洞口内是原画面，越出洞口压在纸面上；未裁线以上不裁切
+        vis2 = vis * np.maximum(self.hole, self.bust)
         # 头在纸面上的柔和投影（只落在纸上）
         vh = _blur(vis2, 14.0 * sc, half=True)
         dy = int(round(10 * sc))
@@ -508,7 +535,7 @@ class HookRenderer:
         inner = (_dilate(vis, 8.0 * sc) > 0.5).astype(np.float32)
         outer_rag = ((outer + 0.22 * self.halo_n) > 0.5).astype(np.float32)
         band = np.clip(outer_rag - inner, 0, 1)
-        band = _blur(band, 1.0 * sc, half=False) * self.yramp
+        band = _blur(band, 1.0 * sc, half=False)
         rgba = Image.fromarray(np.dstack([self.halo_tex, band * 255.0]).clip(0, 255).astype(np.uint8), "RGBA")
         # 白边投影
         dy = int(round(8 * sc))
@@ -525,10 +552,10 @@ class HookRenderer:
 
 # ------------------------------------------------------------------ 锚点
 def _read_anchors(frames, masks_dir, faces, W, H):
-    """从抽样帧取头顶点 y、头部宽度（发丝最宽）、头部中心 x，中位数防抖。"""
+    """从抽样帧取头顶点 y、头部宽度（发丝最宽）、头部中心 x、下巴 y，中位数防抖。"""
     n = len(frames)
     picks = sorted(set(int(round(k * (n - 1) / 4.0)) for k in range(5))) if n > 1 else [0]
-    tops, widths, cxs = [], [], []
+    tops, widths, cxs, chins = [], [], [], []
     for i in picks:
         mp = os.path.join(masks_dir, "m_%05d.png" % i)
         if not os.path.isfile(mp):
@@ -543,10 +570,12 @@ def _read_anchors(frames, masks_dir, faces, W, H):
         face = faces.get(str(i)) if isinstance(faces, dict) else None
         if face is None and isinstance(faces, list) and i < len(faces):
             face = faces[i]
+        face_bottom = None
         if face:
             fx, fy, fw, fh = [float(v) for v in face]
             fcx = fx + fw / 2.0
             y_end = min(H - 1, int(round(fy + fh * 0.55)))
+            face_bottom = fy + fh
         else:
             fcx = None
             y_end = min(H - 1, top + int(round(0.26 * H)))
@@ -563,16 +592,22 @@ def _read_anchors(frames, masks_dir, faces, W, H):
                 ws.append(xw[-1] - xw[0] + 1)
         if not ws:
             continue
+        hw = float(np.percentile(ws, 95))
+        # 下巴：优先人脸框底边（≈下巴），否则按头高/头宽 ≈ 1.32 估算；再按比例夹紧防误检
+        chin = face_bottom if face_bottom is not None else top + 1.32 * hw
+        chin = min(max(chin, top + 0.95 * hw), top + 1.70 * hw)
         tops.append(float(top))
-        widths.append(float(np.percentile(ws, 95)))
+        widths.append(hw)
         cxs.append(float(fcx))
+        chins.append(float(chin))
     if not tops:
         return None
-    return float(np.median(tops)), float(np.median(widths)), float(np.median(cxs))
+    return (float(np.median(tops)), float(np.median(widths)), float(np.median(cxs)),
+            float(np.median(chins)))
 
 
 def _transform(anchors, W, H):
-    top, head_w, head_cx = anchors
+    top, head_w, head_cx = anchors[0], anchors[1], anchors[2]
     sc = min(W / 1920.0, H / 1080.0)
     S = min(S_MAX, max(S_MIN, (HEAD_W_TARGET * sc) / max(1.0, head_w)))
     ox = W / 2.0 - S * head_cx
@@ -617,11 +652,14 @@ def render_hook(src, out_path, style_pack, end, W, H, work, fps=30, max_frames=N
     anchors = _read_anchors(frames, mdir, faces, W, H)
     if anchors is None:
         raise RuntimeError("大头伸出：没有在画面里检测到人物，无法抠像")
-    top, head_w, head_cx = anchors
+    top, head_w, head_cx, chin = anchors
     S, ox, oy, sc = _transform(anchors, W, H)
-    log("  · 大头伸出构图：头顶 y=%.0f、头宽 %.0f → 放大 %.2f×，圆窗 (%d,%d) r=%d" % (
-        top, head_w, S, int(round(W / 2.0)), int(round(CIRCLE_CY * sc)), int(round(CIRCLE_R * sc))))
-    rnd = HookRenderer(W, H, style_pack, S, ox, oy)
+    hw_out = head_w * S
+    chin_out = HEAD_TOP * sc + (chin - top) * S
+    uncut = min(chin_out + SHOULDER_PAD * hw_out, H * 0.99)   # 近景下巴超出画面时兜底，圆窗仍留在画面内
+    rnd = HookRenderer(W, H, style_pack, S, ox, oy, uncut=uncut, hw_out=hw_out)
+    log("  · 大头伸出构图：头顶 y=%.0f、头宽 %.0f、下巴 y=%.0f → 放大 %.2f×，圆窗 (%d,%d) r=%d，未裁线 y=%.0f" % (
+        top, head_w, chin, S, int(round(rnd.cx)), int(round(rnd.cy)), int(round(rnd.r)), uncut))
     t0 = time.time()
     total = n / float(fps)
     for i, fp in enumerate(frames):
