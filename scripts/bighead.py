@@ -33,6 +33,25 @@ CIRCLE_CY = 752.0       # 圆窗圆心 y
 CIRCLE_R = 360.0        # 圆窗半径
 UNCUT_Y = 588.0         # 未裁线：该行以上不参与圆形裁切（仅头部）
 UNCUT_OFF = UNCUT_Y - HEAD_TOP   # 未裁线在头顶下方 340px
+CAPTION_TOP = 902.0     # 1080p 固定口播条字幕顶（y=H-150s、字高 56s、视觉顶 = 930-28），贴纸底边必须让开它
+
+# ---- 整体运动（1080p 基准，位移按 sc 等比）----
+# 「圆窗＋探出的头＋描边/白边＋投影」当一张贴纸整体做 缩放(绕圆窗圆心) + 垂直位移 + 透明度：
+# 进入（回弹放大落位）→ 停留（持续缩小并向上移动，始终不挡字幕）→ 退出（加速缩小上移并淡出）
+BASE_K = 0.82           # 落位缩放：整块缩到 0.82，圆窗底边 867 < 字幕顶 902
+BASE_DY = -180.0        # 落位上移（px）
+ENTER_K = 0.80          # 入场起始：比落位再小 20%
+ENTER_DY = -95.0        # 入场起始：比落位再高 95px
+ENTER_BACK = 1.70158    # 落位回弹幅度（back-out）
+ENTER_OVERSHOOT = 1.028 # 回弹峰值放大系数（底边最高到约 873，仍不碰字幕）
+HOLD_K = 0.90           # 停留期间缩到落位的 90%
+HOLD_DY = -50.0         # 停留期间再上移 50px
+EXIT_K = 0.78           # 退出缩到落位的 78%
+EXIT_DY = -150.0        # 退出再上移 150px
+ENTER_T = 0.60          # 入场动画时长（秒，最长）
+EXIT_T = 0.55           # 退出动画时长（秒，最长）
+ENTER_FADE = 0.24       # 入场透明度淡入（秒）
+EXIT_FADE = 0.40        # 退出透明度淡出（秒）
 
 PINK = (244, 161, 181)          # 质感粉边
 TORN_PAPER = (247, 244, 238)    # 暖白纸 #F7F4EE
@@ -225,6 +244,62 @@ def _scale_into(im, S, ox, oy, W, H, resample=Image.Resampling.LANCZOS):
     return canvas
 
 
+# ------------------------------------------------------------------ 运动曲线
+def _ease_out_cubic(p):
+    return 1.0 - (1.0 - p) ** 3
+
+
+def _ease_out_back(p, s=ENTER_BACK):
+    q = p - 1.0
+    return 1.0 + (s + 1.0) * q ** 3 + s * q ** 2
+
+
+def _ease_in_quad(p):
+    return p * p
+
+
+def _ease_in_out(p):
+    return p * p * (3.0 - 2.0 * p)
+
+
+def motion_at(t, T, sc):
+    """钩子段 t 秒时的整块变换 (K, dy, alpha)。
+
+    进入：从「偏小偏高」回弹放大落位（0.24s 内淡入）；
+    停留：持续缓慢缩小并向上移动（缩小 10%、上移 50px），全程让开底部字幕；
+    退出：加速缩小上移（再缩 13%、上移 100px）并在最后 0.40s 淡出。
+    """
+    T = max(0.2, float(T))
+    en = min(ENTER_T, 0.30 * T)
+    ex = min(EXIT_T, 0.30 * T)
+    k0, d0 = BASE_K, BASE_DY * sc
+    ks, ds = k0 * ENTER_K, d0 + ENTER_DY * sc
+    kh, dh = k0 * HOLD_K, d0 + HOLD_DY * sc
+    kx, dx = k0 * EXIT_K, d0 + EXIT_DY * sc
+    if t < en:
+        p = min(1.0, max(0.0, t / max(1e-3, en)))
+        # 缩放走 back-out 回弹（峰值限幅到 ENTER_OVERSHOOT），位移走 ease-out 落位
+        K = ks + (k0 - ks) * _ease_out_back(p)
+        K = min(K, k0 * ENTER_OVERSHOOT)
+        dy = ds + (d0 - ds) * _ease_out_cubic(p)
+        fd = min(ENTER_FADE, en * 0.8)
+        alpha = min(1.0, max(0.0, t / max(1e-3, fd)) ** 0.8)
+    elif t <= T - ex:
+        span = max(1e-3, T - ex - en)
+        p = min(1.0, max(0.0, (t - en) / span))
+        ps = _ease_in_out(p)
+        K = k0 + (kh - k0) * ps
+        dy = d0 + (dh - d0) * ps
+        alpha = 1.0
+    else:
+        p = min(1.0, max(0.0, (t - (T - ex)) / max(1e-3, ex)))
+        pe = _ease_in_quad(p)
+        K = kh + (kx - kh) * pe
+        dy = dh + (dx - dh) * pe
+        alpha = min(1.0, max(0.0, (T - t) / max(1e-3, min(EXIT_FADE, ex * 0.9))))
+    return K, dy, alpha
+
+
 # ------------------------------------------------------------------ 逐帧合成
 class HookRenderer:
     def __init__(self, W, H, style_pack, S, ox, oy):
@@ -256,14 +331,20 @@ class HookRenderer:
         H, W, sc, cx, cy, r = self.H, self.W, self.sc, self.cx, self.cy, self.r
         hole, rad, dist = _torn_hole_masks(W, H, cx, cy, r + 8 * sc, seed=39)
         self.hole = hole
+        # 背景＝静态满屏米白纸（压暗 10% 的底色）；洞口卷边高光、外圈提亮、洞内画面与人物随贴纸一起运动
         paper = _paper_bg(W, H)
         parr = np.asarray(paper).astype(np.float32)
+        self.paper_bg = Image.fromarray(np.clip(parr * 0.90, 0, 255).astype(np.uint8), "RGB")
         rim = np.exp(-((dist - rad) / (5.0 * sc)) ** 2) * (1 - hole)
-        parr = parr + 26.0 * rim[..., None]
         ring_sh = _blur(1 - hole, 10.0 * sc, half=True)
-        rs = ring_sh * (1 - hole)
-        parr = parr * (1 - 0.10 * rs[..., None])
-        self.paper2 = Image.fromarray(np.clip(parr, 0, 255).astype(np.uint8), "RGB")
+        rs = (ring_sh * (1 - hole)).astype(np.float32)
+        # 纸面侧相对底色的提亮（卷边高光 + 洞口一圈较亮的过渡），用暖白叠加层还原
+        side = (parr + 26.0 * rim[..., None]) * (1.0 - 0.10 * rs[..., None])
+        delta = np.clip(side - parr * 0.90, 0.0, None)
+        hl_c = np.array([255.0, 250.0, 240.0], dtype=np.float32)
+        ov_a = np.clip(np.max(delta / np.maximum(hl_c - parr * 0.90, 1.0), axis=2), 0, 1)
+        self.rim_alpha = (ov_a * (1.0 - hole)).astype(np.float32)
+        self.rim_color = (255, 250, 240)
         self.hole_L = Image.fromarray((np.clip(hole, 0, 1) * 255).astype(np.uint8), "L")
         inner_shadow = np.clip(_blur(hole, 22.0 * sc, half=True) - hole, 0, 1)
         self.content_mult = (1.0 - 0.58 * inner_shadow).astype(np.float32)[..., None]
@@ -274,7 +355,7 @@ class HookRenderer:
         self.halo_tex = np.asarray(_paper_surface(W, H, TORN_PAPER, 102)).astype(np.float32)
         self.yramp = np.clip((self.uncut + 6 * sc - self.yy) / (44.0 * sc), 0, 1).astype(np.float32)
 
-    def process(self, frame, mask_img):
+    def process(self, frame, mask_img, t=0.0, T=None):
         W, H, S, ox, oy, sc = self.W, self.H, self.S, self.ox, self.oy, self.sc
         raw = np.asarray(mask_img.resize((W, H), Image.Resampling.LANCZOS)).astype(np.float32) / 255.0
         # 时间平滑：抑制 Vision 逐帧抖动（静态噪声用固定种子，轮廓不闪）
@@ -295,30 +376,84 @@ class HookRenderer:
         cut.putalpha(Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)))
         cutout = _scale_into(cut, S, ox, oy, W, H)
         vis = np.asarray(cutout.getchannel("A")).astype(np.float32) / 255.0
-        content = _scale_into(frame, S, ox, oy, W, H)
+        # 画面层（圆内画面与压暗背景）按边缘延展补边，缩小时不会把画幅外的黑边拉进画面
+        pad = int(round(512 * sc))
+        padded = np.pad(np.asarray(frame), ((pad, pad), (pad, pad), (0, 0)), mode="edge")
+        content = _scale_into(Image.fromarray(padded), S, ox - S * pad, oy - S * pad, W, H)
+        # 整块贴纸运动：进入回弹 → 停留缩小上移 → 退出缩小上移淡出
+        K, dy, alpha = motion_at(t, T if T is not None else max(1.0, t + 1.0), sc)
         if self.torn:
-            return self._torn(cutout, vis, content)
-        return self._quality(cutout, vis, content)
+            bg, bg_small, st = self._torn_layers(cutout, vis, content)
+        else:
+            bg, bg_small, st = self._quality_layers(cutout, vis, content)
+        return self._compose(bg, bg_small, st, K, dy, alpha)
+
+    def _compose(self, bg, bg_small, st, K, dy, alpha):
+        """把贴纸按 (K, dy, alpha) 绕圆窗圆心缩放、垂直位移、调透明度后贴回背景。
+        bg_small 不为 None 时（质感）把压暗模糊背景按同一变换重采样，背景与贴纸一起缩放上移。"""
+        W, H = self.W, self.H
+        if bg_small is not None:
+            bw, bh = bg_small.size
+            pad = max(bw, bh) // 2
+            arr = np.pad(np.asarray(bg_small), ((pad, pad), (pad, pad), (0, 0)), mode="edge")
+            padded = Image.fromarray(arr)
+            sx, sy = bw / float(W), bh / float(H)
+            inv = 1.0 / K
+            tx = self.cx * sx * (1.0 - inv) + pad
+            ty = self.cy * sy * (1.0 - inv) - dy * sy * inv + pad
+            bg = padded.transform((bw, bh), Image.Transform.AFFINE,
+                                  (inv, 0.0, tx, 0.0, inv, ty),
+                                  resample=Image.Resampling.BICUBIC)
+            bg = bg.resize((W, H), Image.Resampling.BICUBIC)
+        res = np.asarray(bg).astype(np.float32)
+        bbox = st.getchannel("A").getbbox()
+        if bbox is None or alpha <= 0.002:
+            return Image.fromarray(np.clip(res, 0, 255).astype(np.uint8), "RGB")
+        x0, y0, x1, y1 = bbox
+        dx0 = int(math.floor(self.cx + K * (x0 - self.cx)))
+        dy0 = int(math.floor(self.cy + K * (y0 - self.cy) + dy))
+        dx1 = int(math.ceil(self.cx + K * (x1 - self.cx)))
+        dy1 = int(math.ceil(self.cy + K * (y1 - self.cy) + dy))
+        cx0, cy0, cx1, cy1 = max(0, dx0), max(0, dy0), min(W, dx1), min(H, dy1)
+        if cx1 <= cx0 or cy1 <= cy0:
+            return Image.fromarray(np.clip(res, 0, 255).astype(np.uint8), "RGB")
+        # 预乘 alpha 后再变换，避免透明区颜色渗进边缘
+        sub = np.asarray(st.crop(bbox)).astype(np.float32)
+        al = sub[..., 3:4] / 255.0
+        pm = np.empty(sub.shape, dtype=np.uint8)
+        pm[..., :3] = np.clip(sub[..., :3] * al, 0, 255).astype(np.uint8)
+        pm[..., 3] = sub[..., 3].astype(np.uint8)
+        im = Image.fromarray(pm, "RGBA")
+        inv = 1.0 / K
+        tx = self.cx * (1.0 - inv) + dx0 * inv - x0
+        ty = self.cy * (1.0 - inv) - dy * inv + dy0 * inv - y0
+        out = im.transform((dx1 - dx0, dy1 - dy0), Image.Transform.AFFINE,
+                           (inv, 0.0, tx, 0.0, inv, ty), resample=Image.Resampling.BICUBIC)
+        o = np.asarray(out).astype(np.float32)
+        o = o[cy0 - dy0:cy1 - dy0, cx0 - dx0:cx1 - dx0]
+        oa = (o[..., 3:4] / 255.0) * alpha
+        rgb = np.where(o[..., 3:4] > 0.5, o[..., :3] * (255.0 / np.maximum(o[..., 3:4], 1.0)), 0.0)
+        region = res[cy0:cy1, cx0:cx1]
+        region[:] = region * (1.0 - oa) + np.clip(rgb, 0, 255) * oa
+        return Image.fromarray(np.clip(res, 0, 255).astype(np.uint8), "RGB")
 
     # ---- 质感：粉边 ----
-    def _quality(self, cutout, vis, content):
+    def _quality_layers(self, cutout, vis, content):
         W, H, sc = self.W, self.H, self.sc
-        # 圆外背景：同一缩放画面压暗 + 轻模糊（与圆内画面对齐，不出现重影）
+        # 圆外背景：同一缩放画面压暗 + 轻模糊（与圆内画面对齐，不出现重影）；随贴纸一起缩放上移
         bw, bh = max(2, W // 4), max(2, H // 4)
         small = content.resize((bw, bh), Image.Resampling.BILINEAR)
         small = ImageEnhance.Brightness(small).enhance(0.15)
         small = small.filter(ImageFilter.GaussianBlur(max(0.5, 13.0 * sc / 4.0)))
-        dark = np.asarray(small.resize((W, H), Image.Resampling.BICUBIC)).astype(np.float32)
-        cm = self.cm[..., None]
-        comp = dark * (1 - cm) + np.asarray(content).astype(np.float32) * cm
-        canvas = Image.fromarray(np.clip(comp, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
-        # 抠像大头：圆内 + 未裁线以上不裁切
-        vis = vis * np.maximum(self.cm, self.above)
+        # 贴纸：圆内画面 + 抠像大头（圆内 + 未裁线以上不裁切）+ 粉色粉笔边
+        vis2 = vis * np.maximum(self.cm, self.above)
+        st = content.convert("RGBA")
+        st.putalpha(Image.fromarray((np.clip(self.cm, 0, 1) * 255).astype(np.uint8)))
         cut = cutout.copy()
-        cut.putalpha(Image.fromarray((np.clip(vis, 0, 1) * 255).astype(np.uint8)))
-        canvas.alpha_composite(cut)
-        canvas.alpha_composite(self._chalk(vis))
-        return canvas.convert("RGB")
+        cut.putalpha(Image.fromarray((np.clip(vis2, 0, 1) * 255).astype(np.uint8)))
+        st.alpha_composite(cut)
+        st.alpha_composite(self._chalk(vis2))
+        return None, small, st
 
     def _chalk(self, vis):
         W, H, sc = self.W, self.H, self.sc
@@ -337,16 +472,20 @@ class HookRenderer:
         return rgba
 
     # ---- 撕纸感：白边 ----
-    def _torn(self, cutout, vis, content):
+    def _torn_layers(self, cutout, vis, content):
         W, H, sc = self.W, self.H, self.sc
         arr = np.asarray(content).astype(np.float32) * self.content_mult
         content_dark = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGB")
-        canvas = self.paper2.copy().convert("RGBA")
-        canvas.paste(content_dark, (0, 0), self.hole_L)
+        # 贴纸：洞内画面 + 洞口卷边高光/外圈提亮 + 头部投影 + 抠像头 + 撕纸白边（整块随运动变换）
+        st = content_dark.convert("RGBA")
+        st.putalpha(self.hole_L)
+        ov = Image.new("RGBA", (W, H), self.rim_color + (0,))
+        ov.putalpha(Image.fromarray((np.clip(self.rim_alpha, 0, 1) * 255).astype(np.uint8)))
+        st.alpha_composite(ov)
         # 抠像大头：洞口内是原画面，越出洞口压在纸面上；未裁线以上不裁切
-        vis = vis * np.maximum(self.hole, self.above)
+        vis2 = vis * np.maximum(self.hole, self.above)
         # 头在纸面上的柔和投影（只落在纸上）
-        vh = _blur(vis, 14.0 * sc, half=True)
+        vh = _blur(vis2, 14.0 * sc, half=True)
         dy = int(round(10 * sc))
         sh = np.zeros_like(vh)
         if dy > 0:
@@ -356,12 +495,12 @@ class HookRenderer:
         sa = np.clip(sh * 0.55 * self.not_hole[..., 0], 0, 1)
         shadow = Image.new("RGBA", (W, H), (20, 15, 10, 0))
         shadow.putalpha(Image.fromarray((sa * 255).astype(np.uint8)))
-        canvas.alpha_composite(shadow)
+        st.alpha_composite(shadow)
         cut = cutout.copy()
-        cut.putalpha(Image.fromarray((np.clip(vis, 0, 1) * 255).astype(np.uint8)))
-        canvas.alpha_composite(cut)
-        canvas.alpha_composite(self._halo(vis))
-        return canvas.convert("RGB")
+        cut.putalpha(Image.fromarray((np.clip(vis2, 0, 1) * 255).astype(np.uint8)))
+        st.alpha_composite(cut)
+        st.alpha_composite(self._halo(vis2))
+        return self.paper_bg, None, st
 
     def _halo(self, vis):
         W, H, sc = self.W, self.H, self.sc
@@ -484,11 +623,12 @@ def render_hook(src, out_path, style_pack, end, W, H, work, fps=30, max_frames=N
         top, head_w, S, int(round(W / 2.0)), int(round(CIRCLE_CY * sc)), int(round(CIRCLE_R * sc))))
     rnd = HookRenderer(W, H, style_pack, S, ox, oy)
     t0 = time.time()
+    total = n / float(fps)
     for i, fp in enumerate(frames):
         frame = Image.open(fp).convert("RGB")
         mp = os.path.join(mdir, "m_%05d.png" % i)
         mask = Image.open(mp).convert("L") if os.path.isfile(mp) else Image.new("L", (W, H), 0)
-        out = rnd.process(frame, mask)
+        out = rnd.process(frame, mask, i / float(fps), total)
         out.save(os.path.join(odir, "o_%05d.png" % i))
         if (i + 1) % 15 == 0 or i + 1 == n:
             el = time.time() - t0
