@@ -23,7 +23,7 @@ plan.json 结构（新方案只允许写 style 名字，不写字体/颜色/动�
      "title": "顶部标题文案", "clip": "/绝对路径/讲解视频.mp4"}
   ]
 }
-9 个锁定文字样式（STYLE_NAMES），每个都绑定唯一的联动画面处理，不可拆分、不可在 video_fx 单独调用：
+10 个锁定文字样式（STYLE_NAMES），每个都绑定唯一的联动画面处理，不可拆分、不可在 video_fx 单独调用：
   固定口播条     → 无（卡片段自动避让）
   编号说明卡     → 主体右置（shift 0.18）＋切场时画面从左到右推进转场，米白圆角带浅灰阴影、文字块垂直居中
   说明文字       → 压暗衬字（dim 0.6），无卡片，人物不右移；1 行放单侧，2 行及以上自动分列人物两侧
@@ -42,6 +42,8 @@ plan.json 结构（新方案只允许写 style 名字，不写字体/颜色/动�
                    标题栏不显示文件名，改为显示 title（你给的单行标题文案）；标题栏下方内容区放 clip
                    （讲解视频绝对路径），等比缩放完整显示、在内容区居中；段内从视频第 0 秒起播，
                    视频比段落长只播到段尾，比段落短停在最后一帧；讲解视频默认静音（不混入原声）
+金句           → 金句底幕（quote）：全屏压暗＋轻模糊衬托整屏正中的清晰大字（质感 0.42/1.2 白字特黑体＋柔和投影＋上方奶油短线；
+                   撕纸感 0.55/4.0 逐行暖白撕纸便签条＋深藏青字）；text 换行分 1–3 行、自动缩字号，段内只叠固定口播条
 说明文字每行用 | 分隔细体与粗体两段，如 "先让 Agent |记住你"；多行时偶数行在左、奇数行在右，
 按口播逐条出现；pos 可写 both（强制双侧）或 left/right/center（强制单侧），y 调首行高度。
 大字强调用换行分左右两条；人物不在画面正中时用 circle_x/circle_y 对准人脸。
@@ -114,10 +116,10 @@ CAPTION_STYLE = {"text_color": "#FFFFFF", "box_color": "#1E1C18", "box_alpha": 0
 
 # 各类字幕的基准字号（以画面高 1080 为基准）
 SIZE = {"caption": 56, "key": 104, "quote": 96, "light": 64, "tag": 40, "list": 52, "card": 60,
-         "panel_title": 56, "panel_item": 42}
+         "panel_title": 56, "panel_item": 42, "jinju": 108}
 DEFAULT_FONT = {"caption": "regular", "key": "heavy", "quote": "serif", "light": "light",
                 "tag": "heavy", "list": "heavy", "card": "kai", "panel": "kai",
-                "title2": "heavy", "dlist": "heavy", "videodoc": "regular"}
+                "title2": "heavy", "dlist": "heavy", "videodoc": "regular", "jinju": "heavy"}
 # 花字落点（占画面宽、高的比例）；口播字幕固定在底部或顶部
 POS = {"center": (0.5, 0.44), "left": (0.21, 0.5), "right": (0.79, 0.5),
        "tl": (0.24, 0.2), "tr": (0.76, 0.2), "bl": (0.24, 0.8), "br": (0.76, 0.8)}
@@ -200,7 +202,7 @@ DOC_RADIUS = 24          # 文档纸面圆角半径（1080p 基准，随分辨�
 CLIP_PAD = 24            # 「视频讲解」视频区相对纸面的内边距（1080p 基准，随分辨率缩放）
 STYLE_NAMES = (
     "固定口播条", "编号说明卡", "说明文字", "上下分行标题", "大字强调", "结尾", "居中图片", "显示md文档", "视频讲解",
-    "大头伸出", "缩幅底色带", "主体右置", "压暗衬字", "圆形居中像", "文档窗口",
+    "大头伸出", "金句", "缩幅底色带", "主体右置", "压暗衬字", "圆形居中像", "文档窗口", "金句底幕",
 )
 # 旧名兼容：2026-12-27 用户统一改了样式名，旧方案写旧名仍按新样式展开
 STYLE_ALIASES = {
@@ -233,6 +235,9 @@ TEXT_STYLES = {
     # 「大头伸出」：视频开头钩子（0 秒起、至少 5 秒），只叠固定口播条字幕；
     # 质感＝圆窗大头＋粉边，撕纸感＝撕纸洞口＋白边；text 只作方案标注
     "大头伸出": {"kind": "hook", "_fx": {"hook": 1}},
+    # 「金句」：口播里的一句话金句，整屏正中清晰大字（质感＝压暗＋居中白字＋奶油短线；撕纸感＝压暗＋逐行暖白撕纸便签条＋深藏青字）
+    "金句": {"kind": "jinju", "font": "heavy", "size": 1.0, "letter_spacing": 8,
+            "text_color": "#FFFFFF", "_fx": {"quote": 1}},
 }
 FX_STYLES = {
     "大头伸出": {"hook": 1},
@@ -241,6 +246,7 @@ FX_STYLES = {
     "压暗衬字": {"dim": 0.6},
     "圆形居中像": {"circle": 0.62, "circle_bg": "#F1E6D8", "circle_dim": 0.78},
     "文档窗口": DOC_FX,
+    "金句底幕": {"quote": 1},
 }
 # 允许随文案/人物位置变化的内容字段，其余外观字段一律由预设决定
 CONTENT_KEYS = {"style", "_style", "start", "end", "text", "sfx", "item_starts", "pos", "x", "y",
@@ -362,6 +368,20 @@ def validate_plan(plan):
                 errs.append("第 %d 条（视频讲解）找不到讲解视频: %s" % (k + 1, p))
             if not str(it.get("title") or "").strip():
                 errs.append("第 %d 条（视频讲解）必须写 title（顶部标题文案）" % (k + 1))
+    for k, it in enumerate(plan["items"]):
+        if it.get("_style") != "金句":
+            continue
+        rows = [r for r in str(it.get("text") or "").replace("\\N", "\n").split("\n") if r.strip()]
+        if not rows:
+            errs.append("第 %d 条（金句）必须写 text（金句文案，可用换行分 1–3 行）" % (k + 1))
+        elif len(rows) > 3:
+            errs.append("第 %d 条（金句）最多 3 行（当前 %d 行），过长请精简文案" % (k + 1, len(rows)))
+        s, e = float(it["start"]), float(it["end"])
+        for o in plan["items"]:
+            if o is it or o.get("_style") in ("固定口播条", "金句"):
+                continue
+            if float(o["start"]) < e - 1e-6 and float(o["end"]) > s + 1e-6:
+                errs.append("「金句」段内只能叠「固定口播条」字幕，不能与「%s」同时出现" % o.get("_style"))
     hooks = [it for it in plan["items"] if it.get("_style") == "大头伸出"]
     if len(hooks) > 1:
         errs.append("「大头伸出」只能写一条（视频开头钩子）")
@@ -393,7 +413,7 @@ def validate_plan(plan):
         if not any(all(f.get(key) == want for key, want in p.items()) for p in orbit):
             errs.append("第 %d 段画面处理（%s）的参数不符合锁定预设" % (k + 1, name))
     if errs:
-        raise ValueError("样式不符合锁定的 15 个命名样式：\n  - " + "\n  - ".join(errs))
+        raise ValueError("样式不符合锁定的 16 个命名样式：\n  - " + "\n  - ".join(errs))
 
 
 EMOJI = re.compile(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\u20E3]")
@@ -985,6 +1005,76 @@ def torn_title_line_rect(it, text, W, H, s, platform):
     return sx, sy, w, h
 
 
+def jinju_layout(it, text, W, H, s, platform, torn=False):
+    """金句：整屏正中逐行居中，自动缩字号保证单行不超 0.84W、整块不超 0.62H。
+    质感行距 1.42em、上方留奶油短线；撕纸感每行一张暖白便签条（高 1.62em、条间距 30px）。
+    ASS 文字与撕纸便签条共用这套结果，保证字始终落在纸条正中。"""
+    rows = [r for r in text.split("\\N") if r.strip()] or [text]
+    n = len(rows)
+    base = SIZE["jinju"] * s * float(it.get("size", 1.0))
+    sp = float(it.get("letter_spacing", 0)) * s
+    avail_w = JINJU_MAX_W * W
+    longest = max(text_width(r, base, "heavy", platform) + max(0, len(r) - 1) * sp for r in rows)
+    if torn:
+        block_h = n * base * TORN_JINJU_H + (n - 1) * TORN_JINJU_GAP * s
+    else:
+        block_h = (n - 1) * base * JINJU_LINE_GAP + base
+    fit = min(1.0, avail_w / max(1.0, longest), JINJU_MAX_H * H / max(1.0, block_h))
+    em = base * fit
+    if torn:
+        strip_h = em * TORN_JINJU_H
+        step = strip_h + TORN_JINJU_GAP * s
+        ys = [H / 2.0 + (i - (n - 1) / 2.0) * step for i in range(n)]
+        strips = []
+        for r, y in zip(rows, ys):
+            tw = text_width(r, em, "heavy", platform) + max(0, len(r) - 1) * sp
+            w = max(2, int(round(tw + 2 * TORN_JINJU_PAD * s)))
+            h = max(2, int(round(strip_h)))
+            strips.append((int(round(W / 2.0 - w / 2.0)), int(round(y - h / 2.0)), w, h))
+        return {"rows": rows, "em": em, "ys": ys, "strips": strips, "accent_y": None}
+    step = em * JINJU_LINE_GAP
+    ys = [H / 2.0 + (i - (n - 1) / 2.0) * step for i in range(n)]
+    accent_y = ys[0] - 0.46 * em - JINJU_ACCENT_GAP * s - JINJU_ACCENT_H * s
+    return {"rows": rows, "em": em, "ys": ys, "strips": [], "accent_y": accent_y}
+
+
+def jinju_lines(it, text, W, H, s, platform, a=None, torn=False):
+    """金句：整屏正中清晰大字。质感＝白色特黑体＋柔和深色投影（单独一层，不糊字）＋上方奶油短线，
+    淡入＋97%→100% 轻放大；撕纸感＝深藏青特黑体压在逐行暖白撕纸便签条上，文字随纸条同上滑 24px。"""
+    a = a or DEFAULT_ANIM
+    lay = jinju_layout(it, text, W, H, s, platform, torn)
+    em, rows = lay["em"], lay["rows"]
+    start, end = ass_time(float(it["start"])), ass_time(float(it["end"]))
+    fs = real_font_size(em, "heavy", platform)
+    sp = float(it.get("letter_spacing", 0)) * s
+    sp_tag = ("\\fsp%.0f" % sp) if sp else ""
+    out = []
+    if torn:
+        color = ass_color(TORN_INK_HEX)
+        for row, y in zip(rows, lay["ys"]):
+            pos = "\\an5\\move(%.0f,%.0f,%.0f,%.0f,0,300)%s" % (
+                W / 2.0, y + a["item_slide"] * s, W / 2.0, y, fade_tag(a, a["item_fade"]))
+            out.append("Dialogue: 1,%s,%s,F_heavy,,0,0,0,,{%s\\fs%.0f\\bord0\\shad0\\1c%s%s}%s" % (
+                start, end, pos, fs, color, sp_tag, row))
+        return out
+    # 质感：上方奶油短线（矢量圆角条，独立一层，与文字同节奏淡入淡出）
+    w, h = JINJU_ACCENT_W * s, JINJU_ACCENT_H * s
+    ay = lay["accent_y"] + h / 2.0
+    bar = rounded_bar(0, 0, w, h, h / 2.0)
+    out.append("Dialogue: -1,%s,%s,F_heavy,,0,0,0,,{\\an5\\pos(%.0f,%.0f)%s\\p1\\bord0\\shad0\\1c%s}%s{\\p0}" % (
+        start, end, W / 2.0, ay, fade_tag(a, a["key_fade"]), ass_color(JINJU_ACCENT_COLOR), bar))
+    color = ass_color(it.get("text_color") or "#FFFFFF")
+    grow = "\\fscx97\\fscy97\\t(0,%d,\\fscx100\\fscy100)" % a["grow_in"]
+    fade = fade_tag(a, a["key_fade"])
+    for row, y in zip(rows, lay["ys"]):
+        # 柔和深色投影单独一层（只模糊投影，白字本身保持锐利）
+        out.append("Dialogue: 0,%s,%s,F_heavy,,0,0,0,,{\\an5\\pos(%.0f,%.0f)%s%s\\fs%.0f\\bord0\\shad0\\blur%.0f\\1c&H000000&\\1a&H%02X&%s}%s" % (
+            start, end, W / 2.0, y + 5 * s, grow, fade, fs, 12 * s, JINJU_SHADOW_A, sp_tag, row))
+        out.append("Dialogue: 1,%s,%s,F_heavy,,0,0,0,,{\\an5\\pos(%.0f,%.0f)%s%s\\fs%.0f\\bord0\\shad0\\1c%s%s}%s" % (
+            start, end, W / 2.0, y, grow, fade, fs, color, sp_tag, row))
+    return out
+
+
 def push_windows(plan):
     """编号说明卡切场的左→右推进窗口：按段落 start 去重，时长 min(0.45, 段长*0.4)。"""
     pushes, seen = [], set()
@@ -1100,6 +1190,23 @@ TORN_CAPTION_LINE_PAD = 24                 # 细线左右各留白（1080p 基�
 TORN_CAPTION_LINE_GAP = 5                  # 细线顶边距文字视觉底边（1080p 基准）
 TORN_CAPTION_LINE_AMP = 0.5                # 细线撕边幅度（常规纸条为 1.0）
 TORN_CAPTION_SHADOW_A = 150                # 白字柔和深色投影透明度（0–255）
+# 金句（整屏正中清晰大字）：质感＝压暗 0.42＋轻模糊 1.2、白字特黑体＋奶油短线；撕纸感＝压暗 0.55＋模糊 4.0、逐行暖白撕纸便签条＋深藏青字
+JINJU_MAX_W = 0.84                         # 单行文字最大宽（占画面宽），超出自动缩字号
+JINJU_MAX_H = 0.62                         # 文字块最大高（占画面高）
+JINJU_LINE_GAP = 1.42                      # 质感行距 = 字号 × 1.42
+JINJU_ACCENT_W = 76                        # 质感·文字上方奶油短线宽（1080p 基准）
+JINJU_ACCENT_H = 6                         # 短线高
+JINJU_ACCENT_GAP = 64                      # 短线底边距首行字视觉顶边
+JINJU_ACCENT_COLOR = "#F7EBCB"             # 奶油色（与说明文字/上下分行标题同色）
+JINJU_DIM_QUALITY = 0.42                   # 质感底幕：画面亮度保留比例
+JINJU_BLUR_QUALITY = 1.2                   # 质感底幕：轻模糊 sigma（1080p 基准）
+JINJU_DIM_TORN = 0.55                      # 撕纸感底幕：画面亮度保留比例
+JINJU_BLUR_TORN = 4.0                      # 撕纸感底幕：模糊 sigma（1080p 基准）
+JINJU_SHADOW_A = 0x84                      # 质感白字柔和深色投影透明度（0x00 不透明–0xFF 全透明）
+TORN_JINJU_PAD = 64                        # 撕纸感·金句便签条左右留白（1080p 基准）
+TORN_JINJU_H = 1.62                        # 便签条高 = 字号 × 1.62
+TORN_JINJU_GAP = 30                        # 相邻便签条间距（1080p 基准）
+TORN_JINJU_AMP = 0.9                       # 便签条左右撕边幅度
 
 
 def _torn_noise(h, w, scale, amp, seed):
@@ -1349,6 +1456,13 @@ def torn_paper_layers(plan, W, H, work):
                 _torn_strip_png(W, H, path, sx, sy, sw, sh, {"left", "right"}, TORN_PAPER,
                                 210 + 7 * len(out), (0, int(round(7 * s)), 85), s)
                 out.append((info["t"], end, "note_strip", path))
+        elif style == "金句" and kind == "jinju":
+            lay = jinju_layout(it, text, W, H, s, platform, True)
+            for i, (sx, sy, sw, sh) in enumerate(lay["strips"]):
+                path = os.path.join(work, "torn_jinju_%d.png" % len(out))
+                _torn_strip_png(W, H, path, sx, sy, sw, sh, {"left", "right"}, TORN_PAPER,
+                                831 + 7 * i, (0, int(round(8 * s)), 105), s, amp=TORN_JINJU_AMP)
+                out.append((float(it["start"]), float(it["end"]), "jinju_strip", path))
         elif style == "上下分行标题" and kind == "title2":
             sx, sy, sw, sh = torn_title_line_rect(it, text, W, H, s, platform)
             path = os.path.join(work, "torn_titleline_%d.png" % len(out))
@@ -1423,7 +1537,7 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None, a=None, torn=False, pap
     返回 (滤镜链, 最后一路的标签)；没有需要处理的时间段时返回 (None, None)。
     """
     a = a or DEFAULT_ANIM
-    shifts, dims, circles, insets, docs = {}, {}, [], [], []
+    shifts, dims, circles, insets, docs, quotes = {}, {}, [], [], [], []
     for f in plan.get("video_fx", []):
         if f.get("shift"):
             shifts.setdefault(round(float(f["shift"]), 3), []).append(f)
@@ -1435,11 +1549,13 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None, a=None, torn=False, pap
             insets.append(f)
         if f.get("doc"):
             docs.append(f)
+        if f.get("quote"):
+            quotes.append(f)
     # 编号说明卡切场：新画面（人物右置＋卡片）从左侧滑入、旧画面向右推出，从左到右推进转场
     pushes = push_windows(plan)
     imgs, _ = image_layers(plan, img_offset, W, H, framed)
     if not shifts and not dims and not circles and not insets and not pushes and not imgs and not docs \
-            and not papers and not hook:
+            and not papers and not hook and not quotes:
         return None, None
     if torn:
         circles, insets, docs = [], [], []
@@ -1517,6 +1633,14 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None, a=None, torn=False, pap
             eff = ("[ef%d]colorchannelmixer=rr=%.2f:gg=%.2f:bb=%.2f:"
                    "enable='between(t,%.3f,%.3f)'[ev%d];" % (n, k, k, k, s, e, n))
             last = soft_window(last, eff, s, e)
+    for f in quotes:
+        # 金句底幕：全屏压暗＋轻模糊衬托正中大字（质感 0.42/1.2，撕纸感 0.55/4.0；模糊按分辨率等比）
+        s, e = float(f["start"]), float(f["end"])
+        k = JINJU_DIM_TORN if torn else JINJU_DIM_QUALITY
+        sig = (JINJU_BLUR_TORN if torn else JINJU_BLUR_QUALITY) * (H / 1080.0)
+        eff = ("[ef%d]gblur=sigma=%.2f,colorchannelmixer=rr=%.2f:gg=%.2f:bb=%.2f:"
+               "enable='between(t,%.3f,%.3f)'[ev%d];" % (n, sig, k, k, k, s, e, n))
+        last = soft_window(last, eff, s, e)
     for c in circles:
         s, e = float(c["start"]), float(c["end"])
         dia = int(round(min(float(c["circle"]) * H, W, H)))
@@ -1703,10 +1827,10 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None, a=None, torn=False, pap
                 last = f"v{idx}"
                 n = idx + 1
                 continue
-            if kind in ("note_strip", "title_line"):
+            if kind in ("note_strip", "title_line", "jinju_strip"):
                 # 便签纸条 / 标题下划横带：作为独立 alpha 层直接叠在 last 上，
                 # 只淡纸条本身（不带动主画面，也不影响同段其它纸条的淡变）
-                if kind == "note_strip":
+                if kind in ("note_strip", "jinju_strip"):
                     fin, fout = a["item_fade"][0] / 1000.0, a["item_fade"][1] / 1000.0
                     slide = a["item_slide"] * sf
                     yexpr = f"y='{slide:.1f}*(1-min(1,(t-{s:.3f})/0.30))'"
@@ -2000,6 +2124,9 @@ def build_ass(plan, W, H, a=None, torn=False):
         if not text:
             continue
         start, end = float(it["start"]), float(it["end"])
+        if kind == "jinju":
+            lines.extend(jinju_lines(it, text, W, H, s, platform, a, torn))
+            continue  # 金句：整屏正中清晰大字，逐行居中（可用换行分 1–3 行）
 
         if kind == "panel":
             lines.extend(panel_lines(it, text, W, H, s, fonts, a, torn))
@@ -2169,8 +2296,12 @@ def export_text_plan(plan, out, src_name=None, style_pack="质感"):
         "| 居中图片 | 重点展示一张图片（方案 A：压暗＋中央 60%） | 压暗衬字；图片素材层严格居中叠加 |",
         "| 显示md文档 | 播放一段 .md 提示词（文字较多） | 文档窗口：米白 `#F1E6D8` 底、80%宽文档纸面＋细边框、右上圆形人物小窗；正文按时间段匀速上下滚动 |",
         "| 视频讲解 | 播放一段讲解视频（顶部标题栏显示标题文案） | 文档窗口：卡片占满整屏（仅横贯顶部的标题栏＋右上圆形人物小窗）；讲解视频等比完整显示、在内容区居中播放 |",
-        ("| 大头伸出 | 视频开头钩子（必须 0 秒开始、至少 5 秒，段内只叠固定口播条） | 大头伸出：质感＝圆窗大头＋粉色手绘粉笔描边；撕纸感＝满屏米白撕纸洞口＋头顶探出＋撕纸白边 |"),
-        "", "> 撕纸感风格包下：编号说明卡/大字强调/结尾/显示md文档/视频讲解换成撕纸纸面（满屏纸底、撕边、无视频标题栏），结尾大字改深藏青字；说明文字每行垫暖白便签纸条（深藏青字）；上下分行标题下方加撕纸横带；居中图片垫四边撕边拍立得纸衬；固定口播条改为白字＋文字下方暖白撕纸细线；大头伸出改为撕纸洞口＋撕纸白边。详见 `references/style_packs.md`。"
+        ("| 大头伸出 | 视频开头钩子（必须 0 秒开始、至少 5 秒，段内只叠固定口播条） | 大头伸出：质感＝圆窗整头＋粉色手绘粉笔描边；撕纸感＝米白撕纸底＋整头肩膀贴纸＋撕纸白边 |"),
+        ("| 金句 | 口播里的一句话金句，整屏正中清晰大字（1–3 行，自动缩字号） | "
+         + ("金句底幕：画面压暗 55%＋模糊，逐行暖白撕纸便签条＋深藏青字，纸条随文字轻落淡入"
+            if style_pack == "撕纸感" else
+            "金句底幕：画面压暗 42%＋轻模糊，居中白色特黑体大字＋柔和投影＋上方奶油短线，淡入轻放大")),
+        "", "> 撕纸感风格包下：编号说明卡/大字强调/结尾/显示md文档/视频讲解换成撕纸纸面（满屏纸底、撕边、无视频标题栏），结尾大字改深藏青字；说明文字每行垫暖白便签纸条（深藏青字）；上下分行标题下方加撕纸横带；居中图片垫四边撕边拍立得纸衬；固定口播条改为白字＋文字下方暖白撕纸细线；大头伸出改为米白撕纸底＋整头肩膀贴纸＋撕纸白边（不开洞口）；金句改为逐行暖白撕纸便签条＋深藏青字。详见 `references/style_packs.md`。"
         if style_pack == "撕纸感" else "> 画面外观按「质感」风格包执行，详见 `references/style_whitelist.md`。",
         "", "## 二、花字文本（按时间顺序）", "",
         "> 直接改「文本」列；换行写 `<br>`，`说明文字` 里细体/粗体用 `|` 分隔。改完告诉我再出图片。", "",
@@ -2483,7 +2614,7 @@ def main():
             cs["font"] if cs else (it.get("font") or DEFAULT_FONT.get(kind, "heavy")),
             "none" if cs else it.get("anim", "none"),
             it.get("pos") or ("bottom" if kind == "caption" else DEFAULT_POS.get(kind, "center")),
-            TORN_INK_HEX if (torn and it.get("_style") == "结尾") else
+            TORN_INK_HEX if (torn and it.get("_style") in ("结尾", "金句")) else
             (cs["text_color"] if cs else (it.get("text_color") or DEFAULT_COLOR.get(kind, "#FFFFFF"))),
             sfx, label))
 
