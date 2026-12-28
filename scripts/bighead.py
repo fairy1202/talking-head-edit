@@ -2,7 +2,7 @@
 """大头伸出（视频开头钩子）渲染器。
 
 质感  ＝ 圆窗大头 + 粉色手绘粉笔描边（圆外同一画面压暗轻模糊）
-撕纸感＝ 满屏米白撕纸 + 撕纸洞口 + 头顶探出纸面 + 撕纸白边（无墨线）
+撕纸感＝ 满屏米白撕纸底 + 整头/肩膀抠像贴纸 + 撕纸白边（无墨线、无洞口画面）
 
 用法（独立出钩子片段，供调试）：
   python3 bighead.py --video /path/src.mp4 --style-pack 撕纸感 --end 5.5 --out hook.mp4
@@ -193,33 +193,6 @@ def _dilate(a, r):
     return np.asarray(back).astype(np.float32) / 255.0
 
 
-def _torn_radius_lut(base_r, seed, n=2048):
-    rng = np.random.default_rng(seed)
-    k = base_r / 368.0
-    th = np.linspace(0, 2 * math.pi, n, endpoint=False)
-    rad = np.full(n, base_r, dtype=np.float64)
-    for freq, amp in ((3, 7.0), (7, 4.2), (13, 2.6), (29, 1.5), (61, 0.9), (127, 0.6)):
-        rad += amp * k * np.sin(freq * th + rng.uniform(0, 2 * math.pi))
-    fine = rng.normal(0, 1.0, n)
-    fine = np.convolve(fine, np.ones(3) / 3, mode="same")
-    rad += fine * 2.8 * k
-    spikes = rng.choice([-1, 0, 1], size=n, p=[0.01, 0.98, 0.01])
-    rad += spikes * rng.uniform(2.0, 5.0, n) * k
-    return rad
-
-
-def _torn_hole_masks(w, h, cx, cy, base_r, seed=39):
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    dx, dy = xx - cx, yy - cy
-    theta = np.arctan2(dy, dx) % (2 * math.pi)
-    lut = _torn_radius_lut(base_r, seed)
-    idx = (theta / (2 * math.pi) * len(lut)).astype(np.int32) % len(lut)
-    rad = lut[idx].astype(np.float32)
-    dist = np.sqrt(dx * dx + dy * dy)
-    hole = np.clip((rad - dist) / max(0.8, 1.4 * (base_r / 368.0)) + 0.5, 0, 1).astype(np.float32)
-    return hole, rad, dist
-
-
 def _scale_into(im, S, ox, oy, W, H, resample=Image.Resampling.LANCZOS):
     """把整帧按 S 放大、平移 (ox,oy) 贴到 W×H 画布（画布外裁掉），RGB/RGBA 均可。"""
     rgba = (im.mode == "RGBA")
@@ -353,27 +326,11 @@ class HookRenderer:
             self._init_torn()
 
     def _init_torn(self):
-        H, W, sc, cx, cy, r = self.H, self.W, self.sc, self.cx, self.cy, self.r
-        hole, rad, dist = _torn_hole_masks(W, H, cx, cy, r + 8 * sc, seed=39)
-        self.hole = hole
-        # 背景＝静态满屏米白纸（压暗 10% 的底色）；洞口卷边高光、外圈提亮、洞内画面与人物随贴纸一起运动
+        H, W, sc = self.H, self.W, self.sc
+        # 背景＝静态满屏米白纸（压暗 10% 的底色）；不再开洞口，红圈位置直接用纸底色填充
         paper = _paper_bg(W, H)
         parr = np.asarray(paper).astype(np.float32)
         self.paper_bg = Image.fromarray(np.clip(parr * 0.90, 0, 255).astype(np.uint8), "RGB")
-        rim = np.exp(-((dist - rad) / (5.0 * sc)) ** 2) * (1 - hole)
-        ring_sh = _blur(1 - hole, 10.0 * sc, half=True)
-        rs = (ring_sh * (1 - hole)).astype(np.float32)
-        # 纸面侧相对底色的提亮（卷边高光 + 洞口一圈较亮的过渡），用暖白叠加层还原
-        side = (parr + 26.0 * rim[..., None]) * (1.0 - 0.10 * rs[..., None])
-        delta = np.clip(side - parr * 0.90, 0.0, None)
-        hl_c = np.array([255.0, 250.0, 240.0], dtype=np.float32)
-        ov_a = np.clip(np.max(delta / np.maximum(hl_c - parr * 0.90, 1.0), axis=2), 0, 1)
-        self.rim_alpha = (ov_a * (1.0 - hole)).astype(np.float32)
-        self.rim_color = (255, 250, 240)
-        self.hole_L = Image.fromarray((np.clip(hole, 0, 1) * 255).astype(np.uint8), "L")
-        inner_shadow = np.clip(_blur(hole, 22.0 * sc, half=True) - hole, 0, 1)
-        self.content_mult = (1.0 - 0.58 * inner_shadow).astype(np.float32)[..., None]
-        self.not_hole = (1 - hole).astype(np.float32)[..., None]
         self.halo_n = (_smooth_noise(H, W, max(2, int(round(7 * sc))), 1.0, 98)
                        + 0.6 * _smooth_noise(H, W, max(2, int(round(19 * sc))), 1.0, 99)
                        + 0.35 * _smooth_noise(H, W, max(2, int(round(3 * sc))), 1.0, 100)).astype(np.float32)
@@ -400,10 +357,12 @@ class HookRenderer:
         cut.putalpha(Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)))
         cutout = _scale_into(cut, S, ox, oy, W, H)
         vis = np.asarray(cutout.getchannel("A")).astype(np.float32) / 255.0
-        # 画面层（圆内画面与压暗背景）按边缘延展补边，缩小时不会把画幅外的黑边拉进画面
-        pad = int(round(512 * sc))
-        padded = np.pad(np.asarray(frame), ((pad, pad), (pad, pad), (0, 0)), mode="edge")
-        content = _scale_into(Image.fromarray(padded), S, ox - S * pad, oy - S * pad, W, H)
+        content = None
+        if not self.torn:
+            # 质感：画面层（圆内画面与压暗背景）按边缘延展补边，缩小时不会把画幅外的黑边拉进画面
+            pad = int(round(512 * sc))
+            padded = np.pad(np.asarray(frame), ((pad, pad), (pad, pad), (0, 0)), mode="edge")
+            content = _scale_into(Image.fromarray(padded), S, ox - S * pad, oy - S * pad, W, H)
         # 整块贴纸运动：进入回弹 → 停留缩小上移 → 退出缩小上移淡出
         K, dy, alpha = motion_at(t, T if T is not None else max(1.0, t + 1.0), sc)
         if self.torn:
@@ -501,17 +460,10 @@ class HookRenderer:
     # ---- 撕纸感：白边 ----
     def _torn_layers(self, cutout, vis, content):
         W, H, sc = self.W, self.H, self.sc
-        arr = np.asarray(content).astype(np.float32) * self.content_mult
-        content_dark = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGB")
-        # 贴纸：洞内画面 + 洞口卷边高光/外圈提亮 + 头部投影 + 抠像头 + 撕纸白边（整块随运动变换）
-        st = content_dark.convert("RGBA")
-        st.putalpha(self.hole_L)
-        ov = Image.new("RGBA", (W, H), self.rim_color + (0,))
-        ov.putalpha(Image.fromarray((np.clip(self.rim_alpha, 0, 1) * 255).astype(np.uint8)))
-        st.alpha_composite(ov)
-        # 抠像整头/肩膀：洞口内是原画面，越出洞口压在纸面上；未裁线以上不裁切
-        vis2 = vis * np.maximum(self.hole, self.bust)
-        # 头在纸面上的柔和投影（只落在纸上）
+        # 贴纸：头部投影 + 抠像整头/肩膀 + 撕纸白边（整块随运动变换）；纸底不露洞口画面
+        vis2 = vis * self.bust
+        st = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        # 头在纸面上的柔和投影
         vh = _blur(vis2, 14.0 * sc, half=True)
         dy = int(round(10 * sc))
         sh = np.zeros_like(vh)
@@ -519,7 +471,7 @@ class HookRenderer:
             sh[dy:, :] = vh[:-dy, :]
         else:
             sh = vh
-        sa = np.clip(sh * 0.55 * self.not_hole[..., 0], 0, 1)
+        sa = np.clip(sh * 0.55, 0, 1)
         shadow = Image.new("RGBA", (W, H), (20, 15, 10, 0))
         shadow.putalpha(Image.fromarray((sa * 255).astype(np.uint8)))
         st.alpha_composite(shadow)
