@@ -4,12 +4,17 @@
 用法：
     python3 render_preview.py --plan plan.json --text-plan 文案方案.md          # 先出 .md 文案方案，等用户改文字稿
     python3 render_preview.py --plan plan.json --apply-text 文案方案.md          # 把改好的文字写回方案
-    python3 render_preview.py --plan plan.json --stills 截图目录                # 文字稿确认后：只出关键画面截图，不动视频
-    python3 render_preview.py --plan plan.json [--output 成片.mp4] [--no-sfx]  # 截图确认后再渲染视频
+    python3 render_preview.py --plan plan.json --stills 截图目录                # 文字稿确认后：只出关键画面截图（自动叠章节进度条），不动视频
+    python3 render_preview.py --plan plan.json [--output 成片.mp4] [--no-sfx]  # 截图确认后再渲染视频（自动连同章节进度条一起生成）
 
 plan.json 结构（新方案只允许写 style 名字，不写字体/颜色/动画等外观字段）：
 {
   "video": "原片路径",
+  "chapters": [
+    {"name": "背景", "start": 0},
+    {"name": "大语言模型", "start": 30.79},
+    {"name": "结尾", "start": 309.95}
+  ],
   "items": [
     {"start": 1.0, "end": 3.2, "style": "固定口播条", "text": "这一句只出口播字幕"},
     {"start": 3.2, "end": 6.1, "style": "编号说明卡", "text": "主题\\n要点一\\n要点二",
@@ -54,6 +59,11 @@ plan.json 结构（新方案只允许写 style 名字，不写字体/颜色/动�
 （仅极亮背景可在顶层写 "caption_style": {"box_alpha": 0.3} 把底条提到 30%）；
 撕纸感风格包去掉圆角底条，改为白字＋柔和深色投影，文字下方叠一条 20px 暖白撕纸细线（宽=文字宽+48px）。
 成片默认写到当前工作目录下的 <视频名>_字幕预览.mp4。原片始终保留，不覆盖。
+章节划分：方案顶层 chapters 写 [{name, start 秒}, ...]（或 "名称:秒,..."）；首章不是 0 自动补「开头」。
+  - --text-plan 导出的 .md 里「章节划分」按分:秒（mm:ss）列出，可直接改章节名与时间，--apply-text 写回；
+  - --stills 的每张截图与 contact.jpg 都按该帧时间点叠加所选风格包的章节进度条；
+  - 渲染成片时自动连同章节进度条一起生成（质感 72px 磨砂条 / 撕纸感 116px 撕纸带，自动编号规则与 add_progress_bar.py 一致）；
+  - 加 --no-progress 可关闭截图/成片的章节进度条；方案没写 chapters 时不叠加并提示。
 """
 import argparse
 import glob
@@ -69,6 +79,14 @@ import wave
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
+
+from chapter_overlay import (
+    draw_progress_frame,
+    fmt_ts,
+    parse_chapters_value,
+    parse_ts,
+    resolve_chapters,
+)
 
 FONTS = {
     "darwin": {"heavy": ("PingFang SC", -1), "light": ("Hiragino Sans GB", 0),
@@ -412,6 +430,23 @@ def validate_plan(plan):
         orbit = [DOC_FX, VDOC_FX] if name == "文档窗口" else [preset]
         if not any(all(f.get(key) == want for key, want in p.items()) for p in orbit):
             errs.append("第 %d 段画面处理（%s）的参数不符合锁定预设" % (k + 1, name))
+    if "chapters" in plan:
+        raw_ch = plan.get("chapters")
+        try:
+            chs = parse_chapters_value(raw_ch)
+        except Exception:
+            errs.append("chapters 格式有误，应写 [{\"name\": \"章节名\", \"start\": 起始秒}, ...] 或 \"名称:秒,名称:秒\"")
+        else:
+            if not chs:
+                errs.append("chapters 不能为空：至少写 2 个章节，如 [{\"name\": \"开头\", \"start\": 0}, {\"name\": \"结尾\", \"start\": 30}]")
+            for nm, st in chs:
+                if not nm:
+                    errs.append("chapters 里有章节名为空")
+                if st < 0:
+                    errs.append("章节「%s」起始时间不能为负（%.2fs）" % (nm, st))
+            starts = [st for _, st in chs]
+            if any(b <= a + 1e-6 for a, b in zip(starts, starts[1:])):
+                errs.append("chapters 起始时间必须严格递增（从 0 开始按口播顺序写）")
     if errs:
         raise ValueError("样式不符合锁定的 16 个命名样式：\n  - " + "\n  - ".join(errs))
 
@@ -2275,11 +2310,14 @@ def export_text_plan(plan, out, src_name=None, style_pack="质感"):
     items = sorted(plan["items"], key=lambda i: float(i["start"]))
     name_of = lambda n: STYLE_ALIASES.get(n, n)
     vedio = os.path.basename(str(plan.get("video", "")))
+    chapters = resolve_chapters(plan, numbered=False)
+    ch_summary = "｜".join("%s %s" % (fmt_ts(st), nm) for nm, st in chapters)
     lines = [
         "# 剪辑文案方案（待确认）", "",
         "- 视频：`%s`" % vedio,
         "- 方案：`%s`" % (src_name or "剪辑方案.json"),
         "- 风格包：`%s`" % style_pack,
+        "- 章节划分：%s" % (ch_summary if chapters else "未填写 chapters（请在方案 JSON 顶层补上，截图与成片会自动叠加章节进度条）"),
         ("- 口播字幕：`固定口播条`（全片统一，白字＋柔和深色投影，文字下方暖白撕纸细线，不铺圆角底条）"
          if style_pack == "撕纸感" else
          "- 口播字幕：`固定口播条`（全片统一，白字＋18% 深色圆角底条，不随背景变化）"),
@@ -2358,8 +2396,22 @@ def export_text_plan(plan, out, src_name=None, style_pack="质感"):
             _md_cell(it.get("clip", ""))))
     if not n_clip:
         lines.append("> 当前方案暂无「视频讲解」段：要播讲解视频时，告诉我标题文案、视频路径与想放的时间段。")
-    lines += ["", "---", "", "确认方式：改完文字后回复「文字稿改好了」，我再按这份方案生成关键画面截图；",
-              "截图确认后才渲染视频。"]
+    lines += ["", "## 七、章节划分（分:秒，截图与成片自动叠加章节进度条）", ""]
+    if chapters:
+        lines += [
+            "> 改「开始时间」或「章节名」即可；时间写分:秒（如 00:00、00:30、01:05）。首章从 00:00 开始；"
+            "进度条会自动编号（1. 2. …，开头/结尾不编号）。改完回复「文字稿改好了」，关键画面截图和成片都会按这里自动叠加"
+            + ("撕纸感 116px 撕纸进度条" if style_pack == "撕纸感" else "质感 72px 磨砂进度条") + "。",
+            "", "| 序号 | 开始时间 | 章节名 |", "|---|---|---|",
+        ]
+        for idx, (nm, st) in enumerate(chapters, 1):
+            lines.append("| %d | %s | %s |" % (idx, fmt_ts(st), _md_cell(nm)))
+    else:
+        lines.append(
+            "> 当前方案未写章节划分：请在方案 JSON 顶层加 `\"chapters\": [{\"name\": \"章节名\", \"start\": 0}, ...]`（起始秒），"
+            "或直接告诉我章节名与分秒时间点。写了 chapters 之后，关键画面截图与成片都会自动叠加章节进度条。")
+    lines += ["", "---", "", "确认方式：改完文字后回复「文字稿改好了」，我再按这份方案生成关键画面截图（每张都带章节进度条）；",
+              "截图确认后才渲染视频（成片连同章节进度条一起生成）。"]
     with open(out, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     return out
@@ -2385,6 +2437,26 @@ def apply_text_plan(plan, md):
                     items[idx - 1][key] = val
                     changed += 1
     plan["items"] = items
+    # 七、章节划分（分:秒）：把改过的章节名/开始时间写回方案
+    ch_rows = _md_rows(md, "七、章节划分")
+    if ch_rows:
+        new_ch = []
+        for idx, cells in ch_rows:
+            if len(cells) < 2:
+                continue
+            try:
+                start = parse_ts(cells[0])
+            except Exception:
+                continue
+            name = _md_undo(cells[1]).strip()
+            if not name:
+                continue
+            new_ch.append({"name": name, "start": start})
+        if new_ch:
+            new_ch.sort(key=lambda x: x["start"])
+            if new_ch != plan.get("chapters"):
+                plan["chapters"] = new_ch
+                changed += len(new_ch)
     return plan, changed
 
 
@@ -2402,6 +2474,8 @@ def main():
                     help="只输出带剪辑效果的关键画面截图到 DIR，不渲染视频（剪前确认用）")
     ap.add_argument("--stills-times", default=None,
                     help="手动指定关键画面时间点，逗号分隔；不填则按每个样式段自动挑")
+    ap.add_argument("--no-progress", action="store_true",
+                    help="不叠加章节进度条（默认方案写了 chapters 时，截图与成片都自动叠加所选风格包的章节进度条）")
     ap.add_argument("--text-plan", default=None, metavar="MD",
                     help="先导出「样式表名字＋文本」的 .md 文案方案，不生成图片/视频，等用户改完文字稿再出图")
     ap.add_argument("--apply-text", default=None, metavar="MD",
@@ -2437,6 +2511,13 @@ def main():
         sys.exit("找不到视频: " + src)
     exe = get_ffmpeg()
     duration, W, H, has_audio = probe(exe, src)
+    chapters = resolve_chapters(plan, numbered=True)
+    if chapters:
+        for nm, st in chapters:
+            if st >= duration - 0.05:
+                sys.exit("章节「%s」起始 %.2fs 超过视频时长 %.2fs，请修改 chapters" % (nm, st, duration))
+    elif not a.no_progress:
+        print("提示：方案未写 chapters（章节划分），本次截图与成片不叠加章节进度条")
     anim_p = PACK_ANIM[a.style_pack]
     torn = (a.style_pack == "撕纸感")
     items = sorted(plan["items"], key=lambda i: i["start"])
@@ -2541,6 +2622,12 @@ def main():
         if p.returncode != 0:
             sys.exit("关键画面渲染失败:\n" + p.stderr[-3000:])
         shots = sorted(glob.glob(os.path.join(outdir, "kf_*.jpg")))
+        if chapters and not a.no_progress:
+            # 每张关键画面按该帧时间点叠加章节进度条（与成片同一套外观与编号）
+            for shot, (t, _, _) in zip(shots, picks):
+                im = Image.open(shot).convert("RGBA")
+                im = draw_progress_frame(im, t, duration, chapters, a.style_pack)
+                im.convert("RGB").save(shot, quality=95)
         named = []
         for i, (shot, (t, name, label)) in enumerate(zip(shots, picks), 1):
             dst = os.path.join(outdir, "%02d_%05.1fs_%s.jpg" % (i, t, name))
@@ -2550,6 +2637,9 @@ def main():
         if named:
             contact_sheet(named, ["%.1fs %s" % (t, name) for t, name, _ in picks[:len(named)]],
                           os.path.join(outdir, "contact.jpg"))
+        if chapters and not a.no_progress:
+            print("已叠加章节进度条（%s）：%s" % (a.style_pack, "｜".join(
+                "%s %s" % (fmt_ts(st), nm) for nm, st in chapters)))
         print("已输出 %d 张关键画面截图及拼图: %s（未生成或修改视频）" % (len(named), outdir))
         return
 
@@ -2583,15 +2673,35 @@ def main():
     else:
         chain = head
         maps = ["-map", "[v]"] + (["-map", "0:a?"] if has_audio else [])
+    with_bar = bool(chapters) and not a.no_progress
+    raw_out = os.path.join(work, "preview_no_bar.mp4") if with_bar else output
     cmd += ["-filter_complex", chain] + maps + ["-c:v", "libx264", "-crf", "18", "-preset", "fast",
                                              "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-                                             "-movflags", "+faststart", output]
+                                             "-movflags", "+faststart", raw_out]
     p = subprocess.run(cmd, capture_output=True, text=True)
-    shutil.rmtree(work, ignore_errors=True)
     if p.returncode != 0:
+        shutil.rmtree(work, ignore_errors=True)
         sys.exit("ffmpeg 渲染失败:\n" + p.stderr[-3000:])
 
+    if with_bar:
+        # 确认剪辑后：连同所选风格包的章节进度条一起生成（与 add_progress_bar.py 完全同一套样式）
+        ch_json = os.path.join(work, "chapters.json")
+        with open(ch_json, "w", encoding="utf-8") as f:
+            json.dump([{"name": nm, "start": st} for nm, st in chapters], f, ensure_ascii=False, indent=2)
+        bar_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "add_progress_bar.py")
+        p2 = subprocess.run(
+            [sys.executable, bar_script, "--style-pack", a.style_pack, "--input", raw_out,
+             "--chapters", "@" + ch_json, "--output", output],
+            capture_output=True, text=True)
+        if p2.returncode != 0:
+            shutil.rmtree(work, ignore_errors=True)
+            sys.exit("章节进度条叠加失败:\n" + (p2.stderr or p2.stdout)[-3000:])
+    shutil.rmtree(work, ignore_errors=True)
+
     print("已输出: %s  (%dx%d, %.1fs)" % (output, W, H, duration))
+    if with_bar:
+        print("已叠加章节进度条（%s）：%s" % (a.style_pack, "｜".join(
+            "%s %s" % (fmt_ts(st), nm) for nm, st in chapters)))
     print("%-13s %-14s %-8s %-12s %-7s %-8s %-14s %s" % (
         "时间", "样式", "字体", "字幕动效", "位置", "字色", "音效", "文案"))
     for it in items:
