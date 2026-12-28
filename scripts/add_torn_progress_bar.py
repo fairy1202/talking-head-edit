@@ -176,6 +176,29 @@ def cursor_image(avatar_path):
     return canvas
 
 
+def played_bar_raw(path, width, height, left_px, right_px, duration, fps=30):
+    """预生成随播放生长的已播黑线 RGBA 条，供 ffmpeg 直接叠加。
+
+    不使用 scale/drawbox 的宽度表达式（实测不会随帧时间增长），也不用逐像素 geq
+    （在这台机器上过慢）；numpy 只写 1920×6 级别的小条，全片约几百 MB 临时文件，
+    生成只要几秒，ffmpeg 直接按固定尺寸 RGBA 视频叠加。
+    """
+    frames = int(math.ceil((duration + 2.0) * fps))
+    x_start = int(round(left_px))
+    span = right_px - left_px
+    base = np.zeros((height, width, 4), dtype=np.uint8)
+    base[:, :, 0:3] = 16
+    with open(path, "wb") as fh:
+        for n in range(frames):
+            t = n / float(fps)
+            played = min(1.0, max(0.0, t / max(duration, 1e-6)))
+            x_end = min(width, int(math.ceil(left_px + played * span)))
+            frame = base.copy()
+            if x_end > x_start:
+                frame[:, x_start:x_end, 3] = 255
+            fh.write(frame.tobytes())
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="按撕纸感风格包给视频添加章节进度条")
     ap.add_argument("--input", required=True, help="输入视频路径")
@@ -236,12 +259,21 @@ def main(argv=None):
         cursor_path = os.path.join(tmp, "cursor.png")
         cur.save(cursor_path)
 
+        # 已播黑线：预生成 RGBA 条（numpy 写，固定尺寸小条），避免 ffmpeg 宽度表达式不生效
+        played_raw = os.path.join(tmp, "played_bar.rgba")
+        played_bar_raw(played_raw, vw, line_w, LEFT * sf, RIGHT * sf, duration)
+
         # Build filter graph: chapter paper strip + growing black line + moving avatar
         inputs = ["-i", src]
         for p in layer_paths:
             inputs += ["-loop", "1", "-framerate", "30", "-i", p]
         inputs += ["-i", cursor_path]
         cursor_idx = 1 + len(layer_paths)
+        played_idx = cursor_idx + 1
+        inputs += [
+            "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "%dx%d" % (vw, line_w),
+            "-r", "30", "-i", played_raw,
+        ]
 
         fc = ["[0:v]format=rgba[v0]"]
         prev = "v0"
@@ -256,21 +288,14 @@ def main(argv=None):
                 f"[{idx}:v]format=rgba,fade=t=in:st=0:d={fade_in:.2f}:alpha=1[lay{i}];"
                 f"[{prev}][lay{i}]overlay=0:0:eof_action=repeat:enable='{en}'[{nxt}]"
             )
-            nxt2 = f"b{i}"
-            max_w = max(1.0, (xs[i + 1] if i + 1 < len(xs) else RIGHT) - xs[i]) * sf
-            w_expr = (
-                f"max(1,min({max_w:.2f},"
-                f"({LEFT:.2f}+t/{duration:.3f}*{span:.2f}-{xs[i]:.2f})*{sf:.5f}))"
-            )
-            fc.append(
-                f"color=c=0x101010:s=1x{line_w}:r=30:d={duration + 2:.3f}[ln{i}];"
-                f"[ln{i}]scale=w='{w_expr}':h={line_w}:eval=frame,format=rgba[bar{i}]"
-            )
-            fc.append(
-                f"[{nxt}][bar{i}]overlay=x={round(LEFT * sf)}:y={round((LINE_Y - LINE_W / 2) * sf)}"
-                f":eof_action=repeat:enable='{en}'[{nxt2}]"
-            )
-            prev = nxt2
+            prev = nxt
+
+        # 已播黑线画在所有章节纸带之上、头像之下；RGBA 条自带逐帧长度
+        line_y = round((LINE_Y - LINE_W / 2) * sf)
+        fc.append(
+            f"[{prev}][{played_idx}:v]overlay=x=0:y={line_y}:eof_action=repeat[played]"
+        )
+        prev = "played"
         x_expr = (
             f"max(0,min(main_w-overlay_w,"
             f"({LEFT:.2f}+t/{duration:.3f}*{span:.2f})*{sf:.5f}-overlay_w/2))"

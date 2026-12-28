@@ -2,12 +2,16 @@
 """Add the fixed-style translucent chapter progress bar with a cartoon avatar cursor."""
 import argparse
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+
+import numpy as np
+from PIL import ImageColor
 
 DEFAULT_AVATAR = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "assets", "cartoon-avatar.png"
@@ -32,6 +36,28 @@ def get_ffmpeg():
         if exe:
             return exe
         sys.exit("缺少 ffmpeg: 请先执行 python3 -m pip install imageio-ffmpeg")
+
+
+def played_bar_raw_row(path, width, duration, rgb, alpha, fps=30):
+    """预生成 1920×1 的已播 RGBA 条（ffmpeg 中竖向放大后叠加）。
+
+    原来的 drawbox 宽度表达式 w='iw*t/duration' 在 ffmpeg 7.1 里不会逐帧增长，
+    会把整条进度条一次性涂黑；改为 numpy 预生成固定尺寸的逐帧已播条，再直接 overlay。
+    """
+    frames = int(math.ceil((duration + 2.0) * fps))
+    alpha = int(round(max(0.0, min(1.0, float(alpha))) * 255))
+    color = np.array(rgb[:3], dtype=np.uint8)
+    empty = np.zeros((1, width, 4), dtype=np.uint8)
+    with open(path, "wb") as fh:
+        for n in range(frames):
+            t = n / float(fps)
+            played = min(1.0, max(0.0, t / max(duration, 1e-6)))
+            x_end = min(width, int(math.ceil(width * played)))
+            frame = empty.copy()
+            if x_end > 0:
+                frame[0, :x_end, :3] = color
+                frame[0, :x_end, 3] = alpha
+            fh.write(frame.tobytes())
 
 
 def probe(exe, path):
@@ -162,12 +188,20 @@ def main():
     starts = [s for _, s in chapters]
     ends = starts[1:] + [duration + 1.0]
     xs = [s / duration * vw for s in starts]
+    played_base, _, played_a = args.played_color.partition("@")
+    try:
+        played_alpha = float(played_a) if played_a else 1.0
+    except ValueError:
+        played_alpha = 1.0
+    try:
+        played_rgb = ImageColor.getrgb(played_base)
+    except ValueError:
+        played_rgb = (0, 0, 0)
 
     with tempfile.TemporaryDirectory(prefix="chapter_bar_") as tmp:
-        parts = [
-            f"drawbox=x=0:y={bar_y}:w=iw:h={bar_h}:color=white@0.22:t=fill",
-            f"drawbox=x=0:y={bar_y}:w='iw*t/{duration:.3f}':h={bar_h}:color={args.played_color}:t=fill",
-        ]
+        played_raw = os.path.join(tmp, "played_bar.raw")
+        played_bar_raw_row(played_raw, vw, duration, played_rgb, played_alpha)
+        parts = []
         for x in xs[1:]:
             parts.append(
                 f"drawbox=x={x:.1f}:y={line_y}:w={line_w}:h={line_h}:color=white@0.45:t=fill"
@@ -188,9 +222,19 @@ def main():
                 f"fontcolor=white:alpha='{alpha_expr}':"
                 f"shadowcolor=black@0.15:shadowx=1:shadowy=1:x={x + text_offset:.1f}:y={text_y}"
             )
+        marks = ",".join(parts)
+        white_bar = f"drawbox=x=0:y={bar_y}:w=iw:h={bar_h}:color=white@0.22:t=fill"
+        base_chain = f"[0:v]{white_bar}[bg];"
+        played_chain = (
+            f"[2:v]scale=iw:{bar_h}:flags=neighbor,format=rgba[pbar];"
+            f"[bg][pbar]overlay=0:{bar_y}:eof_action=repeat[played];"
+        )
+        marks_chain = f"[played]{marks}[base];" if marks else "[played]null[base];"
         fc = (
-            ",".join(parts)
-            + "[base];[1:v]scale="
+            base_chain
+            + played_chain
+            + marks_chain
+            + "[1:v]scale="
             + f"{avatar_size}:{avatar_size}[av];"
             + "[base][av]overlay="
             + f"x='max(0,min(main_w-overlay_w,main_w*t/{duration:.3f}-overlay_w/2))':"
@@ -200,6 +244,8 @@ def main():
             exe, "-hide_banner", "-loglevel", "warning", "-y",
             "-i", src,
             "-loop", "1", "-framerate", "30", "-i", avatar,
+            "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{vw}x1", "-r", "30",
+            "-i", played_raw,
             "-filter_complex", fc,
             "-map", "[v]", "-map", "0:a?",
             "-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p",
