@@ -200,7 +200,7 @@ DOC_RADIUS = 24          # 文档纸面圆角半径（1080p 基准，随分辨�
 CLIP_PAD = 24            # 「视频讲解」视频区相对纸面的内边距（1080p 基准，随分辨率缩放）
 STYLE_NAMES = (
     "固定口播条", "编号说明卡", "说明文字", "上下分行标题", "大字强调", "结尾", "居中图片", "显示md文档", "视频讲解",
-    "缩幅底色带", "主体右置", "压暗衬字", "圆形居中像", "文档窗口",
+    "大头伸出", "缩幅底色带", "主体右置", "压暗衬字", "圆形居中像", "文档窗口",
 )
 # 旧名兼容：2026-12-27 用户统一改了样式名，旧方案写旧名仍按新样式展开
 STYLE_ALIASES = {
@@ -230,8 +230,12 @@ TEXT_STYLES = {
     "显示md文档": {"kind": "mddoc", "_fx": DOC_FX},
     # 「视频讲解」：同一套窗口，纸面占满整屏（VDOC_FX），标题栏显示 title，内容区播放 clip 讲解视频
     "视频讲解": {"kind": "videodoc", "_fx": VDOC_FX},
+    # 「大头伸出」：视频开头钩子（0 秒起、至少 5 秒），只叠固定口播条字幕；
+    # 质感＝圆窗大头＋粉边，撕纸感＝撕纸洞口＋白边；text 只作方案标注
+    "大头伸出": {"kind": "hook", "_fx": {"hook": 1}},
 }
 FX_STYLES = {
+    "大头伸出": {"hook": 1},
     "缩幅底色带": {"inset": 0.80, "inset_dim": 0.45},
     "主体右置": {"shift": 0.18},
     "压暗衬字": {"dim": 0.6},
@@ -282,7 +286,8 @@ def expand_plan(plan):
         for k in CONTENT_KEYS:
             if k in raw and k in ("x", "y") and not preset.get("_split"):
                 base[k] = raw[k]
-        pieces = raw["text"].split("\n") if preset.get("_split") and "\n" in raw["text"] else [raw["text"]]
+        txt = raw.get("text", "")
+        pieces = txt.split("\n") if preset.get("_split") and "\n" in txt else [txt]
         for idx, part in enumerate(pieces):
             it = dict(base, **common)
             it["text"] = part
@@ -357,6 +362,21 @@ def validate_plan(plan):
                 errs.append("第 %d 条（视频讲解）找不到讲解视频: %s" % (k + 1, p))
             if not str(it.get("title") or "").strip():
                 errs.append("第 %d 条（视频讲解）必须写 title（顶部标题文案）" % (k + 1))
+    hooks = [it for it in plan["items"] if it.get("_style") == "大头伸出"]
+    if len(hooks) > 1:
+        errs.append("「大头伸出」只能写一条（视频开头钩子）")
+    for it in hooks:
+        s, e = float(it["start"]), float(it["end"])
+        if s > 0.02:
+            errs.append("「大头伸出」必须从片头 0 秒开始（当前 %.2fs）" % s)
+        if e - s < 5.0 - 1e-6:
+            errs.append("「大头伸出」钩子段至少停留 5 秒（当前 %.2fs），用来在开头钩住观众" % (e - s))
+        for o in plan["items"]:
+            if o is it or o.get("_style") in ("固定口播条", "大头伸出"):
+                continue
+            if float(o["start"]) < e - 1e-6 and float(o["end"]) > s + 1e-6:
+                errs.append("「大头伸出」钩子段内只能叠「固定口播条」字幕，不能与「%s」同时出现"
+                            % o.get("_style"))
     for k, f in enumerate(plan.get("video_fx") or []):
         name = f.get("_style")
         if name not in FX_STYLES:
@@ -373,7 +393,7 @@ def validate_plan(plan):
         if not any(all(f.get(key) == want for key, want in p.items()) for p in orbit):
             errs.append("第 %d 段画面处理（%s）的参数不符合锁定预设" % (k + 1, name))
     if errs:
-        raise ValueError("样式不符合锁定的 14 个命名样式：\n  - " + "\n  - ".join(errs))
+        raise ValueError("样式不符合锁定的 15 个命名样式：\n  - " + "\n  - ".join(errs))
 
 
 EMOJI = re.compile(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\u20E3]")
@@ -1393,7 +1413,7 @@ def _torn_face_crop(W, H, dia, s, cx_frac=None, cy_frac=None):
 
 
 def video_fx_chain(plan, W, H, img_offset=2, clips=None, a=None, torn=False, papers=None, paper_offset=0,
-                   framed=None):
+                   framed=None, hook=None):
     """画面处理：shift 整体右移（占画面宽的比例），dim 压暗（保留的亮度比例），
     circle 把人物裁成圆形居中（直径占画面高的比例，四周铺 circle_bg 底色），
     inset 把当前画面等比缩小、在整个画面严格居中（左右与垂直均居中），叠在压暗到 inset_dim 的原画面上（不用底色填充）。
@@ -1418,12 +1438,23 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None, a=None, torn=False, pap
     # 编号说明卡切场：新画面（人物右置＋卡片）从左侧滑入、旧画面向右推出，从左到右推进转场
     pushes = push_windows(plan)
     imgs, _ = image_layers(plan, img_offset, W, H, framed)
-    if not shifts and not dims and not circles and not insets and not pushes and not imgs and not docs and not papers:
+    if not shifts and not dims and not circles and not insets and not pushes and not imgs and not docs \
+            and not papers and not hook:
         return None, None
     if torn:
         circles, insets, docs = [], [], []
 
     chain, last, n = "", "0:v", 0
+    if hook:
+        # 大头伸出：整帧钩子片段（opaque H.264，30fps）在片头叠加，入场 0.20s 淡入、结束前 0.30s 淡出回原片；
+        # 只在此处叠一次，后面的字幕细线/纸条与 ASS 字幕仍在它之上
+        hi, ht = hook
+        chain += ("[%d:v]setpts=PTS-STARTPTS,format=yuva420p,"
+                  "fade=t=in:st=0:d=0.20:alpha=1,"
+                  "fade=t=out:st=%.3f:d=0.30:alpha=1[hk0];"
+                  "[0:v][hk0]overlay=x=0:y=0:enable='between(t,0,%.3f)':eof_action=pass[v0];"
+                  % (hi, max(0.0, float(ht) - 0.30), float(ht)))
+        last, n = "v0", 1
 
     def soft_window(from_label, eff_chain, s, e, no_out=False, fin=None, fout=None):
         """给一段画面效果包淡入淡出壳：主链分直通路，效果路整体 alpha 渐入渐出后叠加。
@@ -1963,6 +1994,8 @@ def build_ass(plan, W, H, a=None, torn=False):
         if kind == "videodoc":
             lines.extend(video_doc_lines(it, plan, W, H, s, a, torn))
             continue  # 视频讲解的标题由 ASS 绘制、讲解视频由 ffmpeg 叠进内容区，text 只作方案标注
+        if kind == "hook":
+            continue  # 大头伸出：画面由 bighead.py 逐帧合成，text 只作方案标注
         text = clean(it["text"])
         if not text:
             continue
@@ -2136,7 +2169,8 @@ def export_text_plan(plan, out, src_name=None, style_pack="质感"):
         "| 居中图片 | 重点展示一张图片（方案 A：压暗＋中央 60%） | 压暗衬字；图片素材层严格居中叠加 |",
         "| 显示md文档 | 播放一段 .md 提示词（文字较多） | 文档窗口：米白 `#F1E6D8` 底、80%宽文档纸面＋细边框、右上圆形人物小窗；正文按时间段匀速上下滚动 |",
         "| 视频讲解 | 播放一段讲解视频（顶部标题栏显示标题文案） | 文档窗口：卡片占满整屏（仅横贯顶部的标题栏＋右上圆形人物小窗）；讲解视频等比完整显示、在内容区居中播放 |",
-        "", "> 撕纸感风格包下：编号说明卡/大字强调/结尾/显示md文档/视频讲解换成撕纸纸面（满屏纸底、撕边、无视频标题栏），结尾大字改深藏青字；说明文字每行垫暖白便签纸条（深藏青字）；上下分行标题下方加撕纸横带；居中图片垫四边撕边拍立得纸衬；固定口播条改为白字＋文字下方暖白撕纸细线。详见 `references/style_packs.md`。"
+        ("| 大头伸出 | 视频开头钩子（必须 0 秒开始、至少 5 秒，段内只叠固定口播条） | 大头伸出：质感＝圆窗大头＋粉色手绘粉笔描边；撕纸感＝满屏米白撕纸洞口＋头顶探出＋撕纸白边 |"),
+        "", "> 撕纸感风格包下：编号说明卡/大字强调/结尾/显示md文档/视频讲解换成撕纸纸面（满屏纸底、撕边、无视频标题栏），结尾大字改深藏青字；说明文字每行垫暖白便签纸条（深藏青字）；上下分行标题下方加撕纸横带；居中图片垫四边撕边拍立得纸衬；固定口播条改为白字＋文字下方暖白撕纸细线；大头伸出改为撕纸洞口＋撕纸白边。详见 `references/style_packs.md`。"
         if style_pack == "撕纸感" else "> 画面外观按「质感」风格包执行，详见 `references/style_whitelist.md`。",
         "", "## 二、花字文本（按时间顺序）", "",
         "> 直接改「文本」列；换行写 `<br>`，`说明文字` 里细体/粗体用 `|` 分隔。改完告诉我再出图片。", "",
@@ -2303,9 +2337,29 @@ def main():
     torn_papers = torn_paper_layers(plan, W, H, work) if torn else []
     paper_offset = img_offset + len(img_paths)
     paper_inputs = [(s, e, kind, paper_offset + i) for i, (s, e, kind, _) in enumerate(torn_papers)]
+    # 「大头伸出」开头钩子：逐帧人像分割 + 逐帧合成钩子片段（独立输入叠在片头）
+    hook_plan = next((f for f in plan["video_fx"] if f.get("hook")), None)
+    hook_path, hook_dur, hook_idx = None, None, None
+    if hook_plan:
+        hend = float(hook_plan["end"])
+        if hend > duration + 0.02:
+            shutil.rmtree(work, ignore_errors=True)
+            sys.exit("「大头伸出」结束时间 %.2fs 超过视频时长 %.2fs" % (hend, duration))
+        import bighead
+        print("大头伸出（%s）：正在生成开头钩子段 0–%.2fs（逐帧抠像）…" % (a.style_pack, hend))
+        try:
+            hook_path, hook_dur = bighead.render_hook(
+                src, os.path.join(work, "hook.mp4"), a.style_pack, hend, W, H, work)
+        except Exception as e:
+            shutil.rmtree(work, ignore_errors=True)
+            sys.exit("大头伸出渲染失败: %s" % e)
+        hook_idx = paper_offset + len(torn_papers)
     pre, last = video_fx_chain(plan, W, H, img_offset, clips, anim_p,
                                torn=torn, papers=paper_inputs, paper_offset=paper_offset,
-                               framed=framed)
+                               framed=framed, hook=((hook_idx, hook_dur) if hook_path else None))
+
+    def hook_args():
+        return ["-i", hook_path] if hook_path else []
 
     def clip_args():
         return [a for p in clip_paths for a in ("-i", p)]
@@ -2348,6 +2402,7 @@ def main():
         cmd += clip_args()
         cmd += image_args()
         cmd += paper_args()
+        cmd += hook_args()
         cmd += ["-filter_complex", chain,
                 "-map", "[v]", "-fps_mode", "vfr", os.path.join(outdir, "kf_%02d.jpg")]
         p = subprocess.run(cmd, capture_output=True, text=True)
@@ -2385,11 +2440,12 @@ def main():
     cmd += clip_args()
     cmd += image_args()
     cmd += paper_args()
+    cmd += hook_args()
     maps = []
     head = "%s[%s]ass=%s[v]" % (pre or "", last or "0:v", ass_path)
     if wav:
         cmd += ["-i", wav]
-        wav_idx = paper_offset + len(torn_papers)
+        wav_idx = paper_offset + len(torn_papers) + (1 if hook_path else 0)
         chain = head + ";[%d:a]volume=%.2f[s]" % (wav_idx, a.sfx_volume)
         chain += ";[0:a][s]amix=inputs=2:duration=first:normalize=0[a]" if has_audio else ";[s]apad[a]"
         maps = ["-map", "[v]", "-map", "[a]"]
@@ -2420,6 +2476,8 @@ def main():
             label += " [md:%s]" % os.path.basename(it["md"])
         if kind == "videodoc" and it.get("clip"):
             label += " [视频:%s · 标题:%s]" % (os.path.basename(it["clip"]), it.get("title", ""))
+        if kind == "hook":
+            label += " [开头钩子 %.1fs]" % (float(it["end"]) - float(it["start"]))
         print("%-13s %-14s %-8s %-12s %-7s %-8s %-14s %s" % (
             "%.1f-%.1fs" % (it["start"], it["end"]), it.get("_style") or kind,
             cs["font"] if cs else (it.get("font") or DEFAULT_FONT.get(kind, "heavy")),
