@@ -30,7 +30,8 @@ plan.json 结构（新方案只允许写 style 名字，不写字体/颜色/动�
 }
 10 个锁定文字样式（STYLE_NAMES），每个都绑定唯一的联动画面处理，不可拆分、不可在 video_fx 单独调用：
   固定口播条     → 无（卡片段自动避让）
-  编号说明卡     → 主体右置（shift 0.18）＋切场时画面从左到右推进转场，米白圆角带浅灰阴影、文字块垂直居中
+  编号说明卡     → 左卡右视频分栏（内容区 1/3 卡片＋2/3 视频，间距 24px；暖灰/米色画布底色，视频等比 cover）
+                   ＋切场时整张分栏画面与卡片一起从左到右推入；米白圆角卡（质感）/四边撕纸卡（撕纸感），文字块垂直居中
   说明文字       → 压暗衬字（dim 0.6），无卡片，人物不右移；1 行放单侧，2 行及以上自动分列人物两侧
   上下分行标题   → 压暗衬字（dim 0.6）
   大字强调       → 缩幅底色带（inset 0.80 / 原画面压暗 0.45 / 严格居中叠一层当前画面），白字 50% 透明＋灰色细描边
@@ -57,7 +58,7 @@ plan.json 结构（新方案只允许写 style 名字，不写字体/颜色/动�
 任何自定义外观或动效字段都会在 validate_plan 中报错，确保新视频只能按这套联动样式剪辑。重渲染旧方案时加 --allow-legacy。
 口播字幕固定为白色常规黑体、字号 56，逐句直切无动画；质感风格包为 18% 半透明深色圆角底条
 （仅极亮背景可在顶层写 "caption_style": {"box_alpha": 0.3} 把底条提到 30%）；
-撕纸感风格包去掉圆角底条，改为白字＋柔和深色投影，文字下方叠一条 20px 暖白撕纸细线（宽=文字宽+48px）。
+撕纸感风格包去掉圆角底条与底部撕纸线，改为白字＋柔和深色投影，文字前加 42×52 撕纸笔记本小图标（随字高缩放），图标＋文字整体居中。
 成片默认写到当前工作目录下的 <视频名>_字幕预览.mp4。原片始终保留，不覆盖。
 章节划分：方案顶层 chapters 写 [{name, start 秒}, ...]（或 "名称:秒,..."）；首章不是 0 自动补「开头」。
   - --text-plan 导出的 .md 里「章节划分」按分:秒（mm:ss）列出，可直接改章节名与时间，--apply-text 写回；
@@ -218,6 +219,14 @@ DOC_LINE_RGB = (208, 206, 201)  # DOC_LINE 以 DOC_LINE_A 淡化后的等效浅�
 DOC_SHADOW = 8           # 阴影左上偏移（1080p 基准，随分辨率缩放；「小一点」）
 DOC_RADIUS = 24          # 文档纸面圆角半径（1080p 基准，随分辨率缩放）
 CLIP_PAD = 24            # 「视频讲解」视频区相对纸面的内边距（1080p 基准，随分辨率缩放）
+PANEL_MARGIN = 48        # 编号说明卡分栏：左右外边距（1080p 基准）
+PANEL_GAP = 24           # 编号说明卡分栏：卡片与视频之间的间距（1080p 基准）
+PANEL_TOP = 132          # 内容区顶边，避开章节进度条与安全区（1080p 基准）
+PANEL_BOTTOM = 48        # 内容区底边留白（1080p 基准）
+PANEL_RADIUS = 44        # 质感卡四角圆角半径（1080p 基准）
+PANEL_VIDEO_RADIUS = 34  # 右侧视频窗圆角半径（1080p 基准）
+PANEL_BG_QUALITY = "#A8A195"  # 编号说明卡分栏：质感画布底色（暖灰）
+PANEL_BG_TORN = "#E8DCC8"     # 编号说明卡分栏：撕纸感画布底色（米色，比米白卡片略深）
 STYLE_NAMES = (
     "固定口播条", "编号说明卡", "说明文字", "上下分行标题", "大字强调", "结尾", "居中图片", "显示md文档", "视频讲解",
     "大头伸出", "金句", "缩幅底色带", "主体右置", "压暗衬字", "圆形居中像", "文档窗口", "金句底幕",
@@ -231,8 +240,8 @@ STYLE_ALIASES = {
 TEXT_STYLES = {
     "固定口播条": {"kind": "caption"},
     "编号说明卡": {"kind": "panel", "panel_style": "numbered", "panel_color": "#F1E6D8",
-               "text_color": "#2A2F4C", "panel_width": 0.36, "item_anim": "slide_up",
-               "gap": 0.10, "_fx": {"shift": 0.18}},
+               "text_color": "#2A2F4C", "panel_width": 0.3125, "item_anim": "slide_up",
+               "gap": 0.10, "_fx": {"panel_split": 1}},
     "说明文字": {"kind": "emphasis", "text_color": "#F7EBCB",
               "y": 0.28, "gap": 0.15, "size": 1.0, "_fx": {"dim": 0.6}},
     "上下分行标题": {"kind": "title2", "small": 40, "big": 76, "_fx": {"dim": 0.6}},
@@ -260,7 +269,8 @@ TEXT_STYLES = {
 FX_STYLES = {
     "大头伸出": {"hook": 1},
     "缩幅底色带": {"inset": 0.80, "inset_dim": 0.45},
-    "主体右置": {"shift": 0.18},
+    # 编号说明卡的联动画面效果：左 1/3 编号卡＋右 2/3 视频分栏（画布底色/视频 cover 由风格包决定）
+    "主体右置": {"panel_split": 1},
     "压暗衬字": {"dim": 0.6},
     "圆形居中像": {"circle": 0.62, "circle_bg": "#F1E6D8", "circle_dim": 0.78},
     "文档窗口": DOC_FX,
@@ -684,14 +694,62 @@ def scale_tags(anim, a=None):
     return None
 
 
+def numbered_panel_layout(W, H):
+    """编号说明卡新分栏（1920×1080 基准：卡 600×900 / 视频 1200×900 / 间距 24 / 外边距 48 / 顶边 132）。"""
+    sf = H / 1080.0
+    margin = int(round(PANEL_MARGIN * sf))
+    gap = int(round(PANEL_GAP * sf))
+    top = int(round(PANEL_TOP * sf))
+    bottom = int(round(PANEL_BOTTOM * sf))
+    content_w = W - 2 * margin - gap
+    content_w -= content_w % 2
+    card_w = int(round((content_w / 3.0) / 2.0)) * 2
+    card_w = max(2, min(card_w, content_w - 2))
+    video_w = content_w - card_w
+    if video_w % 2:
+        card_w += 2
+        video_w -= 2
+    content_h = H - top - bottom
+    content_h -= content_h % 2
+    content_h = max(2, content_h)
+    card = (margin, top, card_w, content_h)
+    video = (margin + card_w + gap, top, video_w, content_h)
+    return {"s": sf, "margin": margin, "gap": gap, "top": top, "bottom": bottom,
+            "card": card, "video": video}
+
+
+def rounded_rect_path(w, h, r):
+    """四角都圆角的矩形 ASS 绘图路径。"""
+    r = max(0.0, min(float(r), w / 2.0, h / 2.0))
+    if r <= 0:
+        return "m 0 0 l %.1f 0 l %.1f %.1f l 0 %.1f" % (w, w, h, h)
+    return ("m %.1f 0 l %.1f 0 b %.1f 0 %.1f %.1f %.1f %.1f l %.1f %.1f "
+            "b %.1f %.1f %.1f %.1f %.1f %.1f l %.1f %.1f "
+            "b 0 %.1f 0 %.1f 0 %.1f l 0 %.1f b 0 0 %.1f 0 %.1f 0") % (
+        r, w - r,
+        w, w, r, w, r,
+        w, h - r,
+        w, h, w - r, h, w - r, h,
+        r, h,
+        h, h - r, h - r,
+        r,
+        r, r)
+
+
 def panel_lines(it, text, W, H, s, fonts, a=None, torn=False):
     """面板绘制：「编号说明卡」用米白圆角卡片（首行粗体标题＋圈数字要点，见下方 numbered 分支）；
     其余分支仅用于 --allow-legacy 兼容 14 样式锁定前的旧方案。"""
     rows = text.split("\\N")
     title, items = rows[0], rows[1:]
-    side = it.get("panel_side", "left")
-    pw = float(it.get("panel_width", 0.44)) * W
-    x0 = 0 if side == "left" else W - pw
+    numbered = it.get("panel_style") == "numbered"
+    if numbered:
+        lay = numbered_panel_layout(W, H)
+        x0, cy0, pw, ch = lay["card"]
+    else:
+        side = it.get("panel_side", "left")
+        pw = float(it.get("panel_width", 0.44)) * W
+        x0 = 0 if side == "left" else W - pw
+        cy0, ch = 0.0, float(H)
     fill = it.get("panel_color") or "#F6E8A8"
     color = ass_color(it.get("text_color") or DEFAULT_COLOR["panel"])
     start, end = float(it["start"]), float(it["end"])
@@ -699,23 +757,23 @@ def panel_lines(it, text, W, H, s, fonts, a=None, torn=False):
     a = a or DEFAULT_ANIM
     out = []
 
-    # 底色块：编号说明卡是米白圆角浮起卡片（右上、右下圆角＋右下浅灰柔和阴影），
+    # 底色块：编号说明卡是米白圆角浮起卡片（四角圆角＋浅灰柔和阴影），
     # 其余面板沿用整块矩形。阴影与卡片同形状，仅向右下偏移并加模糊，层级低于文字。
-    if it.get("panel_style") == "numbered":
+    if numbered:
         pd_ms = int(round(min(0.45, max(0.2, (end - start) * 0.4)) * 1000))
         pf = fade_tag(a, a["panel_fade"])
         if not torn:
-            cy0, ch, rad = 0.04 * H, 0.92 * H, 0.045 * H
+            rad = PANEL_RADIUS * s
             dx, dy = 12 * s, 12 * s
-            shape = right_rounded_panel(pw, ch, rad)
-            # 切到编号说明卡时整张卡片与画面同步从左到右推入（与 video_fx 的推进窗口同一时长）
+            shape = rounded_rect_path(pw, ch, rad)
+            # 切到编号说明卡时整张卡片与右侧视频分栏同步从左到右推入（同移动画面宽 W）
             out.append("Dialogue: -2,%s,%s,F_kai,,0,0,0,,{\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,%d)%s\\p1\\bord0\\shad0"
                        "\\blur10\\1c%s\\1a&H78&}%s{\\p0}" % (
-                           ass_time(start), ass_time(end), x0 - pw - 24 * s + dx, cy0 + dy, x0 + dx, cy0 + dy, pd_ms,
+                           ass_time(start), ass_time(end), x0 - W + dx, cy0 + dy, x0 + dx, cy0 + dy, pd_ms,
                            pf, ass_color("#A9A69C"), shape))
             out.append("Dialogue: -1,%s,%s,F_kai,,0,0,0,,{\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,%d)%s\\p1\\bord0\\shad0"
                        "\\1c%s}%s{\\p0}" % (
-                           ass_time(start), ass_time(end), x0 - pw - 24 * s, cy0, x0, cy0, pd_ms, pf, ass_color(fill), shape))
+                           ass_time(start), ass_time(end), x0 - W, cy0, x0, cy0, pd_ms, pf, ass_color(fill), shape))
     else:
         shape = "m 0 0 l %.0f 0 l %.0f %.0f l 0 %.0f" % (pw, pw, H, H)
         pos = "\\an7\\pos(%.0f,0)" % x0
@@ -727,7 +785,7 @@ def panel_lines(it, text, W, H, s, fonts, a=None, torn=False):
         out.append("Dialogue: 0,%s,%s,F_kai,,0,0,0,,{%s\\p1\\bord0\\shad0\\c%s}%s{\\p0}" % (
             ass_time(start), ass_time(end), pos, ass_color(fill), shape))
 
-    if it.get("panel_style") == "numbered":
+    if numbered:
         # 卡片底色＋首行粗体标题（无编号）＋圈数字细体清单，按口播逐条出现
         pad = float(it.get("pad", 0.07)) * pw
         inner = pw - 2 * pad
@@ -740,10 +798,10 @@ def panel_lines(it, text, W, H, s, fonts, a=None, torn=False):
         # 标题＋要点整块在卡片内垂直居中：按要点条数估算整块高度，反推首行位置；
         # 方案显式写 y 时按 y 覆盖（仅用于微调，不改字号、颜色与动画）
         block_h = gap * (len(body) + 0.25) + em
-        y0 = (H - block_h) / 2.0 if "y" not in it else float(it["y"]) * H
+        y0 = cy0 + (ch - block_h) / 2.0 if "y" not in it else float(it["y"]) * H
         title_em = min(float(it.get("size", 1)) * 52 * s, (inner - 8 * s) / max(1, len(rows[0]) + 0.6))
         out.append("Dialogue: 1,%s,%s,F_heavy,,0,0,0,,{\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,%d)%s\\fs%.0f\\bord0\\shad0\\1c%s}%s" % (
-            ass_time(start), ass_time(end), x0 + pad - pw - 24 * s, y0, x0 + pad, y0, pd_ms,
+            ass_time(start), ass_time(end), x0 + pad - W, y0, x0 + pad, y0, pd_ms,
             fade_tag(a, a["panel_fade"]), title_em, num_color, rows[0]))
         circles = "①②③④⑤⑥⑦⑧⑨⑩"
         _, times = panel_item_times(it)
@@ -965,7 +1023,7 @@ def emphasis_lines(it, text, W, H, s, platform, color, a=None, torn=False):
 
 
 def caption_geometry(it, plan, W, H, s, platform):
-    """固定口播条的落点与字号（ASS 文字与撕纸细线共用同一套结果，保证线跟字走）。
+    """固定口播条的落点与字号（ASS 文字与撕纸感图标组共用同一套结果，保证图标＋文字整体居中）。
     返回 (an, x, y, size, text)：size 为真实字高（未乘 SIZE_FACTOR）。"""
     cs = caption_style(plan)
     text = clean(it.get("text") or "")
@@ -981,24 +1039,46 @@ def caption_geometry(it, plan, W, H, s, platform):
     start, end = float(it["start"]), float(it["end"])
     over = [p for p in panels if p is not it and float(p["start"]) < end and float(p["end"]) > start]
     if over and "x" not in it and it.get("panel_caption", True):
-        pw = float(over[0].get("panel_width", 0.44)) * W
-        x = pw + (W - pw) / 2 if over[0].get("panel_side", "left") == "left" else (W - pw) / 2
-        avail = W - pw - 70 * s
+        p0 = over[0]
+        if p0.get("panel_style") == "numbered":
+            vx, _, vw, _ = numbered_panel_layout(W, H)["video"]
+            x = vx + vw / 2.0
+            avail = max(80.0, vw - 70 * s)
+        else:
+            pw = float(p0.get("panel_width", 0.44)) * W
+            x = pw + (W - pw) / 2 if p0.get("panel_side", "left") == "left" else (W - pw) / 2
+            avail = W - pw - 70 * s
         # 放不下时按比例缩小：文字加两侧底条内边距，并在面板旁留出一段间距
         tw, pad = text_width(text, size, cs["font"], platform), float(cs["pad_x"]) * size
         if tw + 2 * pad + 40 * s > avail:
-            size = size * (avail - 40 * s) / (tw + 2 * pad)
+            size = size * max(40.0, avail - 40 * s) / (tw + 2 * pad)
     return an, x, y, size, text
 
 
-def torn_caption_line_rect(x, y, em, text, s, platform, font="regular"):
-    """撕纸感·固定口播条 L1：文字下方细撕纸线的矩形 (sx, sy, w, h)。"""
-    tw = text_width(text, em, font, platform)
-    w = max(2, int(round(tw + 2 * TORN_CAPTION_LINE_PAD * s)))
-    h = max(2, int(round(TORN_CAPTION_LINE_H * s)))
-    sx = int(round(x - w / 2.0))
-    sy = int(round(y + em / 2.0 + TORN_CAPTION_LINE_GAP * s))
-    return sx, sy, w, h
+def torn_caption_icon_layout(it, plan, W, H, s, platform):
+    """撕纸感·固定口播条：文字前的撕纸笔记本图标几何。
+
+    图标尺寸随字幕字号同比缩放；图标 + 间距 + 文字作为一个整体，以 caption_geometry
+    返回的中心 x 为组中心。返回图标位置/尺寸与文字中心 x，供 ASS 与图标图层共用。
+    """
+    an, cx, cy, size, ctext = caption_geometry(it, plan, W, H, s, platform)
+    cs = caption_style(plan)
+    tw = text_width(ctext, size, cs["font"], platform)
+    scale = size / float(SIZE["caption"])
+    iw = max(1, int(round(CAPTION_ICON_W * scale)))
+    ih = max(1, int(round(CAPTION_ICON_H * scale)))
+    gap = CAPTION_ICON_GAP * scale
+    total = iw + gap + tw
+    icon_x = cx - total / 2.0
+    text_x = cx + (iw + gap) / 2.0
+    if an == 5:
+        icon_cy = cy
+    else:
+        fs = size * SIZE_FACTOR.get(platform, {}).get(cs["font"], 1.0)
+        icon_cy = cy + fs / 2.0
+    return {"icon_x": icon_x, "icon_y": icon_cy - ih / 2.0,
+            "icon_w": iw, "icon_h": ih, "scale": scale,
+            "text_x": text_x, "center_x": cx, "center_y": cy, "an": an}
 
 
 def torn_note_rect(info, em, s, platform, dot="· "):
@@ -1219,11 +1299,12 @@ TORN_TITLE_LINE_H = 28                     # 横带高度（1080p 基准）
 # 撕纸感·居中图片 A（拍立得纸衬）：图片贴在四边撕边的暖白纸上
 TORN_IMG_MARGINS = (40, 40, 40, 76)        # 左 / 右 / 上 / 下 留白（1080p 基准）
 TORN_IMG_TOP_SAFE = 130                    # 纸衬顶边不压进顶部进度条（1080p 基准）
-# 撕纸感·固定口播条 L1（撕纸细线）：白字保持＋文字下方一条暖白撕纸细线，不铺整条底条
-TORN_CAPTION_LINE_H = 20                   # 细线高度（1080p 基准）
-TORN_CAPTION_LINE_PAD = 24                 # 细线左右各留白（1080p 基准）
-TORN_CAPTION_LINE_GAP = 5                  # 细线顶边距文字视觉底边（1080p 基准）
-TORN_CAPTION_LINE_AMP = 0.5                # 细线撕边幅度（常规纸条为 1.0）
+# 撕纸感·固定口播条：白字保持＋柔和投影；文字前加一个四边撕纸的笔记本纸张小图标，不再画底部撕纸细线
+CAPTION_ICON = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "assets", "caption_notebook_torn.png")
+CAPTION_ICON_W = 42                        # 图标宽（1080p 基准，随字高同比缩放）
+CAPTION_ICON_H = 52                        # 图标高（1080p 基准）
+CAPTION_ICON_GAP = 13                      # 图标与文字间距（1080p 基准）
 TORN_CAPTION_SHADOW_A = 150                # 白字柔和深色投影透明度（0–255）
 # 金句（整屏正中清晰大字）：质感＝压暗 0.42＋轻模糊 1.2、白字特黑体＋奶油短线；撕纸感＝压暗 0.55＋模糊 4.0、逐行暖白撕纸便签条＋深藏青字
 JINJU_MAX_W = 0.84                         # 单行文字最大宽（占画面宽），超出自动缩字号
@@ -1347,11 +1428,10 @@ def torn_paper_png(kind, W, H, path):
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     pad = max(4, int(round(16 * s)))
     if kind == "panel_numbered":
-        pw = int(round(float(TEXT_STYLES["编号说明卡"]["panel_width"]) * W / 2) * 2)
-        # 左侧纸片底部铺满画面底边（原先到 1038 会漏出 42px 原视频，形成底缝）
-        y0, y1 = int(round(42 * s)), H
-        patch, off = _torn_patch(pw, y1 - y0, {"right"}, TORN_CREAM, 31, pad=pad)
-        _torn_paste_shadowed(canvas, patch, -off, y0 - off,
+        # 编号说明卡新分栏：左侧三分之一是独立悬浮的米白撕纸卡，四边撕边
+        x0, y0, pw, ph = numbered_panel_layout(W, H)["card"]
+        patch, off = _torn_patch(pw, ph, {"left", "right", "top", "bottom"}, TORN_CREAM, 31, pad=pad)
+        _torn_paste_shadowed(canvas, patch, x0 - off, y0 - off,
                              shadow=(int(round(12 * s)), int(round(10 * s)), 105))
     elif kind == "emphasis":
         # 中央 80% 缩幅亮画面左右撕纸毛边＋细白纸衬边；外围压暗 55%，中央留空露出亮画面
@@ -1428,11 +1508,28 @@ def _torn_platform():
 
 
 def _torn_strip_png(W, H, path, sx, sy, sw, sh, edges, base, seed, shadow, s, amp=1.0):
-    """单张撕纸条（说明文字便签条 / 标题下划横带 / 口播字幕细线）：全画幅 RGBA 覆盖层。"""
+    """单张撕纸条（说明文字便签条 / 标题下划横带）：全画幅 RGBA 覆盖层。"""
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     pad = max(4, int(round(16 * s)))
     patch, off = _torn_patch(sw, sh, edges, base, seed, pad=pad, amp=amp)
     _torn_paste_shadowed(canvas, patch, sx - off, sy - off, shadow=shadow)
+    canvas.save(path)
+    return path
+
+
+def _caption_icon_png(W, H, path, src, x, y, w, h, scale):
+    """撕纸感固定口播条：把高清撕纸笔记本图标缩放、加柔和投影后放到全画幅透明图层。"""
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    icon = Image.open(src).convert("RGBA").resize((max(1, int(w)), max(1, int(h))),
+                                                 Image.Resampling.LANCZOS)
+    # 柔和深色投影，和样图保持一致（按 1080p 基准缩放）
+    sh = Image.new("RGBA", icon.size, (0, 0, 0, 0))
+    sh.putalpha(icon.getchannel("A").point(lambda a: int(a * 0.68)))
+    sx = int(round(x)) + max(1, int(round(3 * scale)))
+    sy = int(round(y)) + max(1, int(round(4 * scale)))
+    canvas.alpha_composite(sh, (sx, sy))
+    canvas = canvas.filter(ImageFilter.GaussianBlur(max(1.0, 3.0 * scale)))
+    canvas.alpha_composite(icon, (int(round(x)), int(round(y))))
     canvas.save(path)
     return path
 
@@ -1450,8 +1547,8 @@ def torn_paper_layers(plan, W, H, work):
         elif f.get("doc"):
             # 显示md文档窄卡片与视频讲解满屏卡片共用「文档窗口」效果名，按 doc 宽度区分
             kind = "mddoc" if float(f["doc"]) < 0.95 else "videodoc"
-        elif f.get("shift") and (s, e) not in seen:
-            # 仅编号说明卡段需要左缘齐平、右缘撕边的米白纸片
+        elif f.get("panel_split") and (s, e) not in seen:
+            # 仅编号说明卡段需要左 1/3 的四边撕纸卡
             kinds = set((it.get("_style") for it in plan["items"]
                          if float(it["start"]) == s and float(it["end"]) == e))
             if "编号说明卡" in kinds:
@@ -1467,7 +1564,7 @@ def torn_paper_layers(plan, W, H, work):
         path = os.path.join(work, "torn_%s_%d.png" % (kind, len(out)))
         torn_paper_png(kind, W, H, path)
         out.append((s, e, kind, path))
-    # 说明文字 A（便签纸条）与上下分行标题 C（撕纸横线）：纸面尺寸由文案决定，按条目逐张生成
+    # 固定口播条的撕纸笔记本图标、说明文字 A（便签纸条）与上下分行标题 C（撕纸横线）：按条目逐张生成
     platform, s = _torn_platform(), H / 1080.0
     for it in sorted(plan.get("items") or [], key=lambda i: float(i.get("start", 0))):
         style, kind = it.get("_style"), it.get("kind")
@@ -1475,14 +1572,11 @@ def torn_paper_layers(plan, W, H, work):
         if not text:
             continue
         if style == "固定口播条" and kind == "caption":
-            _, cx, cy, em, ctext = caption_geometry(it, plan, W, H, s, platform)
-            sx, sy, sw, sh = torn_caption_line_rect(cx, cy, em, ctext, s, platform,
-                                                    caption_style(plan)["font"])
-            path = os.path.join(work, "torn_capline_%d.png" % len(out))
-            _torn_strip_png(W, H, path, sx, sy, sw, sh, {"left", "right", "top", "bottom"},
-                            TORN_PAPER, 510, (0, int(round(5 * s)), 95), s,
-                            amp=TORN_CAPTION_LINE_AMP)
-            out.append((float(it["start"]), float(it["end"]), "caption_line", path))
+            lay = torn_caption_icon_layout(it, plan, W, H, s, platform)
+            path = os.path.join(work, "torn_caption_icon_%d.png" % len(out))
+            _caption_icon_png(W, H, path, CAPTION_ICON, lay["icon_x"], lay["icon_y"],
+                              lay["icon_w"], lay["icon_h"], lay["scale"])
+            out.append((float(it["start"]), float(it["end"]), "caption_icon", path))
         elif style == "说明文字" and kind == "emphasis":
             infos, _, em, start, end = emphasis_layout(it, text, W, H, s, platform)
             dot = it.get("bullet", "· ")
@@ -1573,7 +1667,7 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None, a=None, torn=False, pap
     返回 (滤镜链, 最后一路的标签)；没有需要处理的时间段时返回 (None, None)。
     """
     a = a or DEFAULT_ANIM
-    shifts, dims, circles, insets, docs, quotes = {}, {}, [], [], [], []
+    shifts, dims, circles, insets, docs, quotes, panels = {}, {}, [], [], [], [], []
     for f in plan.get("video_fx", []):
         if f.get("shift"):
             shifts.setdefault(round(float(f["shift"]), 3), []).append(f)
@@ -1587,10 +1681,12 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None, a=None, torn=False, pap
             docs.append(f)
         if f.get("quote"):
             quotes.append(f)
-    # 编号说明卡切场：新画面（人物右置＋卡片）从左侧滑入、旧画面向右推出，从左到右推进转场
+        if f.get("panel_split"):
+            panels.append(f)
+    # 编号说明卡切场窗口（卡片/文字与整张分栏画面的推入时长）
     pushes = push_windows(plan)
     imgs, _ = image_layers(plan, img_offset, W, H, framed)
-    if not shifts and not dims and not circles and not insets and not pushes and not imgs and not docs \
+    if not shifts and not dims and not circles and not insets and not panels and not imgs and not docs \
             and not papers and not hook and not quotes:
         return None, None
     if torn:
@@ -1628,28 +1724,60 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None, a=None, torn=False, pap
                   f"[pl{idx}][ea{idx}]overlay=0:0:enable='between(t,{s:.3f},{e:.3f})':eof_action=pass[v{idx}];")
         n = idx + 1
         return f"v{idx}"
-    # 编号说明卡切场的「从左到右推进」放在画面链最前面、直接取原片分段合成，避免整条长链被 split 回流卡死
-    for ps, pe in pushes:
-        pd = pe - ps
-        pre_t = max(0.0, ps - 0.06)
-        chain += ("[1:v]split=2[pb%d][pn%d];"
-                  "[pb%d]trim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,"
-                  "tpad=stop_mode=clone:stop_duration=%.3f,trim=duration=%.3f,setpts=PTS-STARTPTS[pold%d];"
-                  "[pn%d]trim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS[pnew%d];"
-                  "color=c=black:s=%dx%d:r=30:d=%.3f[pcan%d];"
-                  "[pcan%d][pold%d]overlay=x='W*t/%.3f':y=0:eof_action=pass[ps1%d];"
-                  "[ps1%d][pnew%d]overlay=x='-W+W*t/%.3f':y=0:eof_action=pass[ps2%d];"
-                  "[ps2%d]setpts=PTS+%.3f/TB[pw%d];"
-                  "[%s][pw%d]overlay=x=0:y=0:enable='between(t,%.3f,%.3f)'[v%d];") % (
-            n, n,
-            n, pre_t, ps, pd, pd, n,
-            n, ps, pe, n,
-            W, H, pd, n,
-            n, n, pd, n,
-            n, n, pd, n,
-            n, ps, n,
-            last, n, ps, pe, n)
-        last, n = "v%d" % n, n + 1
+    # 编号说明卡新分栏：左 1/3 卡片由 ASS（质感）/撕纸纸片（撕纸感）绘制；
+    # 这里把原片等比 cover 到右 2/3 视频窗，四周铺暖灰（质感）/米色（撕纸感）画布底色，
+    # 整张分栏画面在切场时从左→右推入。
+    sf = H / 1080.0
+    for f in panels:
+        s, e = float(f["start"]), float(f["end"])
+        d = max(0.02, e - s)
+        idx = n
+        lay = numbered_panel_layout(W, H)
+        vx, vy, vw, vh = lay["video"]
+        # cover：等比放大到刚好铺满视频窗，再居中裁切（不改原片文件）
+        sc = max(vw / float(W), vh / float(H))
+        sw = max(vw, int(math.ceil(W * sc / 2.0)) * 2)
+        sh = max(vh, int(math.ceil(H * sc / 2.0)) * 2)
+        cx = (sw - vw) // 2
+        cy = (sh - vh) // 2
+        bg = PANEL_BG_TORN if torn else PANEL_BG_QUALITY
+        bgname = "0x" + bg.lstrip("#")
+        q_r, q_g, q_b = (int(bg[i:i + 2], 16) for i in (1, 3, 5))
+        branch = (f"[0:v]trim=start={s:.3f}:end={e:.3f},setpts=PTS-STARTPTS,"
+                  f"scale={sw}:{sh}:flags=lanczos,setsar=1,crop={vw}:{vh}:{cx}:{cy},"
+                  f"pad={W}:{H}:{vx}:{vy}:color={bgname},format=rgb24[pp{idx}];")
+        # 视频窗四角圆角：裁出四个角，用画布底色盖住圆角外的部分
+        rad = max(0, int(round(PANEL_VIDEO_RADIUS * sf)))
+        if rad > 1:
+            x0, y0, x1, y1 = vx, vy, vx + vw, vy + vh
+            corners = [(x0, y0, rad, rad), (x1 - rad, y0, 0, rad),
+                       (x0, y1 - rad, rad, 0), (x1 - rad, y1 - rad, 0, 0)]
+            branch += f"[pp{idx}]split=5[pm{idx}]" + "".join(f"[pk{idx}_{j}]" for j in range(1, 5)) + ";"
+            prev = f"pm{idx}"
+            for j, (ax, ay, ccx, ccy) in enumerate(corners, 1):
+                branch += (f"[pk{idx}_{j}]crop={rad}:{rad}:{ax}:{ay},format=rgba,"
+                           f"geq=r='{q_r}':g='{q_g}':b='{q_b}':"
+                           f"a='if(gte(pow(X-{ccx},2)+pow(Y-{ccy},2),{rad * rad}),255,0)'[pra{idx}_{j}];")
+                branch += f"[{prev}][pra{idx}_{j}]overlay=x={ax}:y={ay}:eof_action=pass[pro{idx}_{j}];"
+                prev = f"pro{idx}_{j}"
+            out_label = prev
+        else:
+            out_label = f"pp{idx}"
+        fout = a["fx_out"] / 1000.0
+        branch += (f"[{out_label}]format=rgba,"
+                   f"fade=t=out:st={max(0.0, d - fout):.3f}:d={fout:.3f}:alpha=1,"
+                   f"setpts=PTS+{s:.3f}/TB[pf{idx}];")
+        push = next(((ps, pe) for ps, pe in pushes if abs(ps - s) < 1e-6), None)
+        if push:
+            ps, pe = push
+            pd = max(0.02, pe - ps)
+            xexpr = f"'-{W}*(1-min(1,max(0,(t-{ps:.3f})/{pd:.3f})))'"
+        else:
+            xexpr = "0"
+        chain += branch
+        chain += (f"[{last}][pf{idx}]overlay=x={xexpr}:y=0:enable='between(t,{s:.3f},{e:.3f})':"
+                  f"eof_action=pass[v{idx}];")
+        last, n = f"v{idx}", idx + 1
     for dx, lst in shifts.items():
         # 段首缓入、段尾缓出，推进窗口内用 0→1 缓动把右移量一起带过去，避免硬跳位
         ease = a["shift_ease"]
@@ -1850,9 +1978,9 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None, a=None, torn=False, pap
             en = f"enable='between(t,{s:.3f},{e:.3f})'"
             psrc = f"[{pidx}:v]trim=start={s:.3f}:end={e:.3f},setpts=PTS-STARTPTS,format=rgba[pa{idx}];"
             no_out = (kind == "ending")
-            if kind == "caption_line":
-                # 固定口播条 L1 撕纸细线：输入只覆盖本句时长（不按全片时长解码），
-                # 随文字同节奏淡入淡出（caption_fade），不位移
+            if kind == "caption_icon":
+                # 固定口播条前的撕纸笔记本图标：输入只覆盖本句时长（不按全片时长解码），
+                # 与文字同节奏淡入淡出（caption_fade），不位移
                 fin, fout = a["caption_fade"][0] / 1000.0, a["caption_fade"][1] / 1000.0
                 chain += (f"[{pidx}:v]setpts=PTS-STARTPTS,format=rgba,"
                           f"fade=t=in:st=0:d={fin:.3f}:alpha=1,"
@@ -1883,12 +2011,11 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None, a=None, torn=False, pap
                 n = idx + 1
                 continue
             if kind == "panel_numbered":
-                # 纸片与画面同步从左到右推入（推进窗口同 push_windows，0.45s 内从 -卡宽 滑到 0）
+                # 四边撕纸卡与 ASS 标题、右侧视频分栏同距推入（推进窗口同 push_windows，移动画面宽 W）
                 ps = next((p[0] for p in push_windows(plan) if abs(p[0] - s) < 1e-6), None)
                 if ps is not None:
                     pd = next(p[1] - p[0] for p in push_windows(plan) if abs(p[0] - s) < 1e-6)
-                    pw_card = int(round(float(TEXT_STYLES["编号说明卡"]["panel_width"]) * W))
-                    px_expr = f"'-{pw_card}*(1-min(1,max(0,(t-{ps:.3f})/{pd:.3f})))'"
+                    px_expr = f"'-{W}*(1-min(1,max(0,(t-{ps:.3f})/{pd:.3f})))'"
                     eff = psrc + f"[ef{idx}][pa{idx}]overlay=x={px_expr}:y=0:{en}[ev{idx}];"
                 else:
                     eff = psrc + f"[ef{idx}][pa{idx}]overlay=0:0[ev{idx}];"
@@ -2239,13 +2366,18 @@ def build_ass(plan, W, H, a=None, torn=False):
             continue
 
         if kind == "caption":
-            # 落点与字号由 caption_geometry 统一计算（与撕纸细线共用，保证线跟字走）
+            # 落点与字号由 caption_geometry 统一计算；撕纸感再把“图标＋间距＋文字”整体居中
             an, x, y, size, _ctext = caption_geometry(it, plan, W, H, s, platform)
-            pos = "\\an%d\\pos(%.0f,%.0f)%s" % (an, x, y, fade_tag(a, a["caption_fade"]))
+            if torn and cs:
+                icon_lay = torn_caption_icon_layout(it, plan, W, H, s, platform)
+                text_x = icon_lay["text_x"]
+            else:
+                text_x = x
+            pos = "\\an%d\\pos(%.0f,%.0f)%s" % (an, text_x, y, fade_tag(a, a["caption_fade"]))
 
             if torn and cs:
-                # 撕纸感 L1：去掉圆角底条，白字保持清晰；柔和深色投影在输出时单独叠一层，
-                # 文字下方的暖白撕纸细线由 torn_paper_layers 生成、随文字同节奏淡入淡出
+                # 撕纸感：去掉圆角底条和底部撕纸细线，白字保持清晰；柔和深色投影单独叠一层，
+                # 文字前的撕纸笔记本图标由 torn_paper_layers 生成、随文字同节奏淡入淡出
                 fs = size * SIZE_FACTOR.get(platform, {}).get(font, 1.0)
                 tags = "\\fs%.0f\\bord0\\shad0\\1c%s" % (fs, ass_color(color))
             elif box and cs:
@@ -2288,7 +2420,7 @@ def build_ass(plan, W, H, a=None, torn=False):
         else:
             if torn and kind == "caption" and cs:
                 # 白字下的柔和深色投影单独一层：\blur 只作用于这一层，不把白字本身糊灰
-                sh_pos = "\\an%d\\pos(%.0f,%.0f)%s" % (an, x, y + 2 * s, fade_tag(a, a["caption_fade"]))
+                sh_pos = "\\an%d\\pos(%.0f,%.0f)%s" % (an, text_x, y + 2 * s, fade_tag(a, a["caption_fade"]))
                 sh_tags = ("\\fs%.0f\\bord0\\shad0\\blur%.0f\\1c&H000000&\\1a&H%02X&"
                            % (fs, max(2, int(round(5 * s))), 255 - TORN_CAPTION_SHADOW_A))
                 lines.append("Dialogue: 0,%s,%s,F_%s,,0,0,0,,{%s%s}%s" % (
@@ -2339,13 +2471,14 @@ def export_text_plan(plan, out, src_name=None, style_pack="质感"):
         "- 方案：`%s`" % (src_name or "剪辑方案.json"),
         "- 风格包：`%s`" % style_pack,
         "- 章节划分：%s" % (ch_summary if chapters else "未填写 chapters（请在方案 JSON 顶层补上，截图与成片会自动叠加章节进度条）"),
-        ("- 口播字幕：`固定口播条`（全片统一，白字＋柔和深色投影，文字下方暖白撕纸细线，不铺圆角底条）"
+        ("- 口播字幕：`固定口播条`（全片统一，白字＋柔和深色投影，文字前带撕纸笔记本小图标；无底部撕纸线、不铺圆角底条）"
          if style_pack == "撕纸感" else
          "- 口播字幕：`固定口播条`（全片统一，白字＋18% 深色圆角底条，不随背景变化）"),
         "", "## 一、样式表（锁定，只有名字和文本可改）", "",
         "| 样式名 | 用途 | 联动的画面处理 |", "|---|---|---|",
         "| 固定口播条 | 逐句口播字幕 | 无 |",
-        "| 编号说明卡 | 一个主题＋2–5 条并列要点 | 主体右置；切场左→右推进 |",
+        "| 编号说明卡 | 一个主题＋2–5 条并列要点 | 左卡（约 1/3）＋右视频（约 2/3）分栏，视频等比铺满裁切；画布底色 "
+        + (PANEL_BG_TORN if style_pack == "撕纸感" else PANEL_BG_QUALITY) + "；切场左→右推入 |",
         "| 说明文字 | 长句解释、分步骤、总结 | 压暗衬字（1 行单侧，多行可分列两侧） |",
         "| 上下分行标题 | 章节、概念标题（上行小字＋下行大字） | 压暗衬字 |",
         "| 大字强调 | 左右两组短字概括 | 缩幅压暗衬底（原画面压暗 45%＋中央叠一层当前画面）；白字 50% 透明＋灰细描边 |",
@@ -2360,7 +2493,7 @@ def export_text_plan(plan, out, src_name=None, style_pack="质感"):
          + ("金句底幕：画面压暗 55%＋模糊，逐行暖白撕纸便签条＋深藏青字，纸条随文字轻落淡入"
             if style_pack == "撕纸感" else
             "金句底幕：画面压暗 42%＋轻模糊，居中白色特黑体大字＋柔和投影＋上方奶油短线，淡入轻放大")),
-        "", "> 撕纸感风格包下：编号说明卡/大字强调/结尾/显示md文档/视频讲解换成撕纸纸面（满屏纸底、撕边、无视频标题栏），结尾大字改深藏青字并均分到圆头像左右两侧、与圆心同高；说明文字每行垫暖白便签纸条（深藏青字）；上下分行标题下方加撕纸横带；居中图片垫四边撕边拍立得纸衬；固定口播条改为白字＋文字下方暖白撕纸细线；大头伸出改为米白撕纸底＋整头肩膀贴纸＋撕纸白边（不开洞口）；金句改为逐行暖白撕纸便签条＋深藏青字。详见 `references/style_packs.md`。"
+        "", "> 撕纸感风格包下：编号说明卡/大字强调/结尾/显示md文档/视频讲解换成撕纸纸面（满屏纸底、撕边、无视频标题栏），结尾大字改深藏青字并均分到圆头像左右两侧、与圆心同高；说明文字每行垫暖白便签纸条（深藏青字）；上下分行标题下方加撕纸横带；居中图片垫四边撕边拍立得纸衬；固定口播条改为白字＋柔和投影＋文字前的撕纸笔记本小图标（无底部撕纸细线）；大头伸出改为米白撕纸底＋整头肩膀贴纸＋撕纸白边（不开洞口）；金句改为逐行暖白撕纸便签条＋深藏青字。详见 `references/style_packs.md`。"
         if style_pack == "撕纸感" else "> 画面外观按「质感」风格包执行，详见 `references/style_whitelist.md`。",
         "", "## 二、花字文本（按时间顺序）", "",
         "> 直接改「文本」列；换行写 `<br>`，`说明文字` 里细体/粗体用 `|` 分隔。改完告诉我再出图片。", "",
@@ -2544,8 +2677,8 @@ def main():
     items = sorted(plan["items"], key=lambda i: i["start"])
     cs = caption_style(plan)
     if torn:
-        print("口播字幕样式（固定）: %s 字重，字号 %.0f，字色 %s，文字下方 %dpx 暖白撕纸细线（无圆角底条，全片统一）" % (
-            cs["font"], float(cs["size"]), cs["text_color"], TORN_CAPTION_LINE_H))
+        print("口播字幕样式（固定）: %s 字重，字号 %.0f，字色 %s，文字前带撕纸笔记本小图标（无底部撕纸线、无圆角底条，全片统一）" % (
+            cs["font"], float(cs["size"]), cs["text_color"]))
     else:
         print("口播字幕样式（固定）: %s 字重，字号 %.0f，字色 %s，圆角底条 %s %d%%（全片统一，不随背景或单句改变）" % (
             cs["font"], float(cs["size"]), cs["text_color"], cs["box_color"], round(cs["box_alpha"] * 100)))
@@ -2561,7 +2694,8 @@ def main():
     with open(ass_path, "w", encoding="utf-8") as f:
         f.write(build_ass(plan, W, H, anim_p, torn))
 
-    use_second = bool(push_windows(plan)) or bool(doc_windows(plan))
+    # 只有文档窗口的圆形人物小窗需要第二路原片；编号说明卡的分栏画面直接从 [0:v] 取片
+    use_second = bool(doc_windows(plan))
     clip_offset = 2 if use_second else 1
     clips, clip_paths = video_clips(plan, clip_offset, W, H)
     img_offset = clip_offset + len(clip_paths)
@@ -2606,8 +2740,8 @@ def main():
     def paper_args():
         args = []
         for ps, pe, kind, p in torn_papers:
-            # 口播细线数量多（每条字幕一张），只按本句时长给帧，避免整片时长空转解码
-            dur = max(0.04, float(pe) - float(ps)) if kind == "caption_line" else duration
+            # 口播图标数量多（每条字幕一张），只按本句时长给帧，避免整片时长空转解码
+            dur = max(0.04, float(pe) - float(ps)) if kind == "caption_icon" else duration
             args += ["-loop", "1", "-framerate", "30", "-t", "%.3f" % dur, "-i", p]
         return args
 
