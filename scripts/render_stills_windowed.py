@@ -5,8 +5,8 @@
 而是为每个截图时间点只截取它附近的一个小窗口（默认 t-3s ~ t+1s）：
   * 只把该时刻真正生效的字幕、花字和联动画面效果放进这个窗口的滤镜图；
   * 在截取窗口里按原时间相位完成动效，再在窗口内单独抽取一帧；
-  * 最后用原视频的真实时间点叠加第二章进度条（质感/撕纸感同一套外观）。
-开头钩子「大头伸出」必须在 0 秒开始且至少 5 秒，单独按原片从 0 秒渲染该段，
+  * 最后用原视频的真实时间点叠加章节进度条（质感 / 撕纸感 / 高级感同一入口）。
+开头钩子「钩子」（旧名「大头伸出」）必须在 0 秒开始且至少 5 秒，单独按原片从 0 秒渲染该段，
 不在时间上裁剪钩子段。
 
 用法与 render_preview.py --stills 类似：
@@ -132,7 +132,7 @@ def main():
 
             # 找到该时刻生效的原始方案条目
             active = [it for it in plan["items"] if float(it["start"]) <= t < float(it["end"])]
-            hook_active = any(it.get("style") == "大头伸出" for it in active)
+            hook_active = any(rp.STYLE_ALIASES.get(it.get("style"), it.get("style")) == "钩子" for it in active)
 
             if hook_active:
                 # 钩子必须从 0 开始且至少 5 秒：不裁剪时间轴，直接用原片渲染该窗口
@@ -157,7 +157,7 @@ def main():
                 local_t = t - t0
                 items = []
                 for it in active:
-                    if it.get("style") == "大头伸出":
+                    if rp.STYLE_ALIASES.get(it.get("style"), it.get("style")) == "钩子":
                         continue
                     s, e = float(it["start"]), float(it["end"])
                     ni = dict(it)

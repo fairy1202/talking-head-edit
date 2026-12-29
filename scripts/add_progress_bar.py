@@ -121,8 +121,8 @@ def auto_number(chapters):
 
 def main():
     ap = argparse.ArgumentParser(description="按所选风格包给视频添加章节进度条")
-    ap.add_argument("--style-pack", choices=["质感", "撕纸感"], default="质感",
-                    help="风格包：质感＝72px 磨砂条；撕纸感＝116px 撕纸带（默认质感）")
+    ap.add_argument("--style-pack", choices=["质感", "撕纸感", "高级感"], default="质感",
+                    help="风格包：质感＝72px 磨砂条；撕纸感＝116px 撕纸带；高级感＝极简海盐进度条（默认质感）")
     ap.add_argument("--input", required=True, help="输入视频路径")
     ap.add_argument("--chapters", required=True, help="章节: '名称:起始秒,...' 或 '@chapters.json'")
     ap.add_argument("--output", help="输出视频路径，默认在输入同目录追加 _章节进度条")
@@ -150,6 +150,21 @@ def main():
         if args.no_numbering:
             torn_argv += ["--no-numbering"]
         return torn_main(torn_argv)
+
+    if args.style_pack == "高级感":
+        if args.position == "bottom":
+            sys.exit("高级感进度条按锁定规格仅支持顶部，不支持 --position bottom")
+        if args.played_color != "black@0.48":
+            sys.exit("高级感进度条样式锁定，不支持 --played-color")
+        from add_premium_progress_bar import main as premium_main
+        premium_argv = ["--input", args.input, "--chapters", args.chapters, "--avatar", args.avatar]
+        if args.output:
+            premium_argv += ["--output", args.output]
+        if args.font:
+            premium_argv += ["--font", args.font]
+        if args.no_numbering:
+            premium_argv += ["--no-numbering"]
+        return premium_main(premium_argv)
 
     exe = get_ffmpeg()
     src = os.path.abspath(args.input)

@@ -1,10 +1,11 @@
-# 章节进度条（质感 / 撕纸感两套风格包）参考
+# 章节进度条（质感 / 撕纸感 / 高级感三套风格包）参考
 
 触发词：用户说「加章节进度」「加章节进度条」「加进度条」「按章节划分进度条」。
 
-2026-12-27 起有两套风格包，**章节进度条同样二选一、不混搭**：
+三套风格包在进度条上同样**三选一、不混搭**；游标统一使用原始圆形卡通头像 `assets/cartoon-avatar.png`（高级感也不改方形）：
 - **质感**：本文件下半部分的 72px 白色磨砂条（`--style-pack 质感`，默认），实现脚本 `scripts/add_progress_bar.py`。
 - **撕纸感**：116px 上齐平/下缘毛边撕纸带＋黑线圆点＋当前章胶囊＋56px 头像游标，规格见 `references/style_packs.md` §1，实现脚本 `scripts/add_torn_progress_bar.py`（经统一入口 `scripts/add_progress_bar.py --style-pack 撕纸感` 调用）。
+- **高级感**：132px 顶部极简海盐章节带（浅海盐白圆角底＋雾蓝未播轨＋深海墨已播轨＋节点）、海盐白细描边当前章胶囊、64px 原始卡通圆形头像游标、右上角总时长；规格见 [`premium_style_pack.md`](premium_style_pack.md) §1，实现脚本 `scripts/add_premium_progress_bar.py`（经 `scripts/add_progress_bar.py --style-pack 高级感` 调用；静帧见 `scripts/premium_progress.py`）。
 
 生成前先确认用户选哪套；默认头像：`assets/cartoon-avatar.png`。
 
@@ -39,7 +40,7 @@ python3 <skill-dir>/scripts/add_progress_bar.py \
 - `--played-color`：已播区间叠加色，默认 `black@0.48`。
 - `--position`：`top`（默认，画面顶部）或 `bottom`。
 - `--no-numbering`：关闭自动编号。
-- `--style-pack`：`质感`（默认）或 `撕纸感`。选 `撕纸感` 时转发到 `scripts/add_torn_progress_bar.py`，沿用 `--input / --chapters / --output / --avatar / --font / --no-numbering`；**样式锁定，不支持 `--position bottom` 与 `--played-color`**；默认输出 `<原名>_撕纸感章节进度条.mp4`，仅支持顶部（上缘齐平、下缘毛边）。
+- `--style-pack`：`质感`（默认）、`撕纸感` 或 `高级感`。选 `撕纸感` 时转发到 `scripts/add_torn_progress_bar.py`；选 `高级感` 时转发到 `scripts/add_premium_progress_bar.py`。两者都沿用 `--input / --chapters / --output / --avatar / --font / --no-numbering`；**样式锁定，不支持 `--position bottom` 与 `--played-color`**；撕纸感默认输出 `<原名>_撕纸感章节进度条.mp4`，高级感默认输出 `<原名>_章节进度条.mp4`，均仅支持顶部。
 
 自动编号规则：除首章名为「开头」、末章名为「结尾／收束／总结」外，其余依次加 `1. `、`2. `… 前缀；若任一章节名已自带数字编号，则整体不再自动编号。
 
@@ -47,6 +48,13 @@ python3 <skill-dir>/scripts/add_progress_bar.py \
 
 ```bash
 python3 <skill-dir>/scripts/add_progress_bar.py --style-pack 撕纸感 \
+  --input "/path/to/video.mp4" \
+  --chapters "背景:0,大语言模型:30.79,AI工作流:82.90,AI智能体:122.69,如何选择:257.81,结尾:309.95"
+```
+
+高级感命令示例（极简海盐章节带＋原始卡通头像游标，仅顶部）：
+```bash
+python3 <skill-dir>/scripts/add_progress_bar.py --style-pack 高级感 \
   --input "/path/to/video.mp4" \
   --chapters "背景:0,大语言模型:30.79,AI工作流:82.90,AI智能体:122.69,如何选择:257.81,结尾:309.95"
 ```

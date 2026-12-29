@@ -152,7 +152,7 @@ ANIMS = ("none", "fade", "slide_up", "slide_down", "slide_left", "slide_right", 
 # ---------- 两套风格包各自锁定的入场/出场动画参数（方案 JSON 不开放动画字段） ----------
 # 质感：克制的淡入淡出＋轻微位移/缩放，保留编号说明卡的推进转场；
 # 撕纸感：统一淡变基础上加纸面轻落/揭开与中央画幅轻微展开；结尾段只入场不出场。
-STYLE_PACKS = ("质感", "撕纸感")
+STYLE_PACKS = ("质感", "撕纸感", "高级感")
 PACK_ANIM = {
     "质感": {
         "caption_fade": (80, 120),        # 口播条文字与圆角底条同步
@@ -187,6 +187,23 @@ PACK_ANIM = {
         "fx_zoom": 0.96,                  # 中央亮画幅轻微展开
         "pip_delay": 100,                 # 圆窗比纸面晚 100ms 淡入
         "shift_ease": 0.30,
+    },
+    "高级感": {
+        "caption_fade": (80, 120),        # 固定口播条：淡入/淡出，不位移
+        "item_fade": (160, 180),          # 列点、说明文字逐条淡变
+        "item_slide": 14,                 # 说明文字/找位列表的轻微上移距离
+        "grow_from": 97,                  # 大标题只做极轻放大
+        "grow_in": 240, "grow_out": 180,
+        "key_fade": (160, 200),           # 大字强调、结尾、金句
+        "panel_fade": (160, 200),         # 编号说明卡标题
+        "title_fade": (200, 180),         # 上下分行标题
+        "md_fade": (240, 200),            # 显示md文档文件名与正文
+        "videodoc_fade": (240, 200),      # 视频讲解标题
+        "fx_in": 240, "fx_out": 200,      # 画框/图片/文档卡淡入淡出
+        "fx_shift_y": 0,                  # 海盐版画框不做纸面下落
+        "fx_zoom": 1.0,
+        "pip_delay": 0,
+        "shift_ease": 0.28,
     },
 }
 DEFAULT_ANIM = PACK_ANIM["质感"]
@@ -227,20 +244,27 @@ PANEL_RADIUS = 44        # 质感卡四角圆角半径（1080p 基准）
 PANEL_VIDEO_RADIUS = 34  # 右侧视频窗圆角半径（1080p 基准）
 PANEL_BG_QUALITY = "#A8A195"  # 编号说明卡分栏：质感画布底色（暖灰）
 PANEL_BG_TORN = "#E8DCC8"     # 编号说明卡分栏：撕纸感画布底色（米色，比米白卡片略深）
+# 编号说明卡 · 找位列表（list-reveal）锁定参数（两套风格包共用；2026-12-29 固化）
+LIST_REVEAL_MS = 240               # 每条要点找位时长（ms）
+LIST_REVEAL_PEAK_MS = 170          # 软过冲到达峰值的时间点（ms）
+LIST_REVEAL_SCALE_FROM = 78        # 起始缩放（%）
+LIST_REVEAL_SCALE_PEAK = 101       # 过冲峰值（%），随后回落到 100
+LIST_REVEAL_RISE = 14              # 要点入场时额外上移落定距离（1080p 基准 px）
+LIST_REVEAL_DRIFT = 32             # 标题＋要点整块在段内缓慢上移总距离（+16→−16，1080p 基准 px）
 STYLE_NAMES = (
     "固定口播条", "编号说明卡", "说明文字", "上下分行标题", "大字强调", "结尾", "居中图片", "显示md文档", "视频讲解",
-    "大头伸出", "金句", "缩幅底色带", "主体右置", "压暗衬字", "圆形居中像", "文档窗口", "金句底幕",
+    "钩子", "金句", "缩幅底色带", "主体右置", "压暗衬字", "圆形居中像", "文档窗口", "金句底幕",
 )
 # 旧名兼容：2026-12-27 用户统一改了样式名，旧方案写旧名仍按新样式展开
 STYLE_ALIASES = {
-    "灰绿编号卡": "编号说明卡", "编号卡": "编号说明卡",
+    "大头伸出": "钩子", "灰绿编号卡": "编号说明卡", "编号卡": "编号说明卡",
     "圆点轻重大字": "说明文字", "双行章节标": "上下分行标题",
     "双侧四字诀": "大字强调", "顶部署名大字": "结尾",
 }
 TEXT_STYLES = {
     "固定口播条": {"kind": "caption"},
     "编号说明卡": {"kind": "panel", "panel_style": "numbered", "panel_color": "#F1E6D8",
-               "text_color": "#2A2F4C", "panel_width": 0.3125, "item_anim": "slide_up",
+               "text_color": "#2A2F4C", "panel_width": 0.3125, "item_anim": "list_reveal",
                "gap": 0.10, "_fx": {"panel_split": 1}},
     "说明文字": {"kind": "emphasis", "text_color": "#F7EBCB",
               "y": 0.28, "gap": 0.15, "size": 1.0, "_fx": {"dim": 0.6}},
@@ -259,15 +283,15 @@ TEXT_STYLES = {
     "显示md文档": {"kind": "mddoc", "_fx": DOC_FX},
     # 「视频讲解」：同一套窗口，纸面占满整屏（VDOC_FX），标题栏显示 title，内容区播放 clip 讲解视频
     "视频讲解": {"kind": "videodoc", "_fx": VDOC_FX},
-    # 「大头伸出」：视频开头钩子（0 秒起、至少 5 秒），只叠固定口播条字幕；
+    # 「钩子」（旧名「大头伸出」）：视频开头钩子（0 秒起、至少 5 秒），只叠固定口播条字幕；
     # 质感＝圆窗大头＋粉边，撕纸感＝撕纸洞口＋白边；text 只作方案标注
-    "大头伸出": {"kind": "hook", "_fx": {"hook": 1}},
+    "钩子": {"kind": "hook", "_fx": {"hook": 1}},
     # 「金句」：口播里的一句话金句，整屏正中清晰大字（质感＝压暗＋居中白字＋奶油短线；撕纸感＝压暗＋逐行暖白撕纸便签条＋深藏青字）
     "金句": {"kind": "jinju", "font": "heavy", "size": 1.0, "letter_spacing": 8,
             "text_color": "#FFFFFF", "_fx": {"quote": 1}},
 }
 FX_STYLES = {
-    "大头伸出": {"hook": 1},
+    "钩子": {"hook": 1},
     "缩幅底色带": {"inset": 0.80, "inset_dim": 0.45},
     # 编号说明卡的联动画面效果：左 1/3 编号卡＋右 2/3 视频分栏（画布底色/视频 cover 由风格包决定）
     "主体右置": {"panel_split": 1},
@@ -410,20 +434,20 @@ def validate_plan(plan):
                 continue
             if float(o["start"]) < e - 1e-6 and float(o["end"]) > s + 1e-6:
                 errs.append("「金句」段内只能叠「固定口播条」字幕，不能与「%s」同时出现" % o.get("_style"))
-    hooks = [it for it in plan["items"] if it.get("_style") == "大头伸出"]
+    hooks = [it for it in plan["items"] if it.get("_style") == "钩子"]
     if len(hooks) > 1:
-        errs.append("「大头伸出」只能写一条（视频开头钩子）")
+        errs.append("「钩子」只能写一条（视频开头钩子）")
     for it in hooks:
         s, e = float(it["start"]), float(it["end"])
         if s > 0.02:
-            errs.append("「大头伸出」必须从片头 0 秒开始（当前 %.2fs）" % s)
+            errs.append("「钩子」必须从片头 0 秒开始（当前 %.2fs）" % s)
         if e - s < 5.0 - 1e-6:
-            errs.append("「大头伸出」钩子段至少停留 5 秒（当前 %.2fs），用来在开头钩住观众" % (e - s))
+            errs.append("「钩子」开头钩子段至少停留 5 秒（当前 %.2fs），用来在开头钩住观众" % (e - s))
         for o in plan["items"]:
-            if o is it or o.get("_style") in ("固定口播条", "大头伸出"):
+            if o is it or o.get("_style") in ("固定口播条", "钩子"):
                 continue
             if float(o["start"]) < e - 1e-6 and float(o["end"]) > s + 1e-6:
-                errs.append("「大头伸出」钩子段内只能叠「固定口播条」字幕，不能与「%s」同时出现"
+                errs.append("「钩子」段内只能叠「固定口播条」字幕，不能与「%s」同时出现"
                             % o.get("_style"))
     for k, f in enumerate(plan.get("video_fx") or []):
         name = f.get("_style")
@@ -527,12 +551,27 @@ def contact_sheet(paths, labels, out, cols=3, cell=(480, 270)):
     rows = max(1, (len(paths) + cols - 1) // cols)
     sheet = Image.new("RGB", (cols * cell[0], rows * (cell[1] + 30)), "#F4F3EE")
     draw = ImageDraw.Draw(sheet)
+    # 拼图标签必须能显示中文；此前用 Pillow 默认字体，在 macOS 上会把中文画成方框。
+    label_font = None
+    try:
+        from PIL import ImageFont
+        from add_progress_bar import find_font
+        label_font = ImageFont.truetype(find_font(), 19)
+    except Exception:
+        label_font = None
     for i, (p, lab) in enumerate(zip(paths, labels)):
         im = Image.open(p).convert("RGB")
         im.thumbnail(cell)
         x, y = (i % cols) * cell[0], (i // cols) * (cell[1] + 30)
         sheet.paste(im, (x + (cell[0] - im.width) // 2, y + (cell[1] - im.height) // 2))
-        draw.text((x + 8, y + cell[1] + 7), lab, fill="#2B2823")
+        text = str(lab)
+        if label_font is not None:
+            # 单行标签过长时按像素宽度截断，保留识别性
+            while text and draw.textlength(text, font=label_font) > cell[0] - 16:
+                text = text[:-2] + "…" if len(text) > 2 else ""
+            draw.text((x + 8, y + cell[1] + 5), text, fill="#2B2823", font=label_font)
+        else:
+            draw.text((x + 8, y + cell[1] + 7), lab, fill="#2B2823")
     sheet.save(out, quality=90)
 
 
@@ -786,7 +825,9 @@ def panel_lines(it, text, W, H, s, fonts, a=None, torn=False):
             ass_time(start), ass_time(end), pos, ass_color(fill), shape))
 
     if numbered:
-        # 卡片底色＋首行粗体标题（无编号）＋圈数字细体清单，按口播逐条出现
+        # 卡片底色＋首行粗体标题（无编号）＋圈数字细体清单，按口播逐条出现。
+        # 2026-12-29 固化 list-reveal（找位列表）：每条要点 0.24s 内从 78% 软过冲到 101% 再回 100%
+        # 并上移 14px 落定；首行标题与全部要点作为同一容器，在段内从 +16px 缓慢上移到 −16px。
         pad = float(it.get("pad", 0.07)) * pw
         inner = pw - 2 * pad
         num_font = it.get("item_font") or "light"
@@ -800,24 +841,70 @@ def panel_lines(it, text, W, H, s, fonts, a=None, torn=False):
         block_h = gap * (len(body) + 0.25) + em
         y0 = cy0 + (ch - block_h) / 2.0 if "y" not in it else float(it["y"]) * H
         title_em = min(float(it.get("size", 1)) * 52 * s, (inner - 8 * s) / max(1, len(rows[0]) + 0.6))
-        out.append("Dialogue: 1,%s,%s,F_heavy,,0,0,0,,{\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,%d)%s\\fs%.0f\\bord0\\shad0\\1c%s}%s" % (
-            ass_time(start), ass_time(end), x0 + pad - W, y0, x0 + pad, y0, pd_ms,
-            fade_tag(a, a["panel_fade"]), title_em, num_color, rows[0]))
+        T = max(0.02, end - start)
+        pd = min(pd_ms / 1000.0, T)
+
+        def _ly(t):
+            """段内容器纵向偏移（px）：段落起点 +16，终点 −16，线性上移 32px。"""
+            return LIST_REVEAL_DRIFT * s * (0.5 - (t - start) / T)
+
+        title_fs = "\\fs%.0f\\bord0\\shad0\\1c%s" % (title_em, num_color)
+        pfade = a["panel_fade"]
+        if T - pd > 0.02:
+            # 标题：切场推入（0→pd）的同时，随容器开始缓慢上移；之后只做匀速上移。
+            d0, d1, dend = _ly(start), _ly(start + pd), _ly(end)
+            out.append("Dialogue: 1,%s,%s,F_heavy,,0,0,0,,{\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,%d)\\fad(%d,0)%s}%s" % (
+                ass_time(start), ass_time(start + pd), x0 + pad - W, y0 + d0, x0 + pad, y0 + d1,
+                pd_ms, pfade[0], title_fs, rows[0]))
+            dur2 = max(1, int(round((T - pd) * 1000)))
+            out.append("Dialogue: 1,%s,%s,F_heavy,,0,0,0,,{\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,%d)\\fad(0,%d)%s}%s" % (
+                ass_time(start + pd), ass_time(end), x0 + pad, y0 + d1, x0 + pad, y0 + dend,
+                dur2, pfade[1], title_fs, rows[0]))
+        else:
+            # 极短卡片：单段呈现，仍沿用推入与淡变，避免零时长段。
+            out.append("Dialogue: 1,%s,%s,F_heavy,,0,0,0,,{\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,%d)%s%s}%s" % (
+                ass_time(start), ass_time(end), x0 + pad - W, y0 + _ly(start), x0 + pad, y0 + _ly(end),
+                pd_ms, fade_tag(a, pfade), title_fs, rows[0]))
         circles = "①②③④⑤⑥⑦⑧⑨⑩"
         _, times = panel_item_times(it)
         for k, row in enumerate(body):
             t = times[k] if k < len(times) else start
+            t = min(max(float(t), start), end)
             y = y0 + gap * (k + 1.25)
             tag = (circles[k] + " ") if k < len(circles) else ("%d " % (k + 1))
-            i_pos = "\\an7\\pos(%.0f,%.0f)" % (x0 + pad, y)
-            i_anim = it.get("item_anim", "slide_up")
-            if i_anim == "slide_up":
-                i_pos = "\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,300)" % (
-                    x0 + pad, y + a["item_slide"] * s, x0 + pad, y)
-            if i_anim != "none":
-                i_pos += fade_tag(a, a["item_fade"])
-            out.append("Dialogue: 1,%s,%s,F_%s,,0,0,0,,{%s\\fs%.0f\\bord0\\shad0\\1c%s}%s%s" % (
-                ass_time(t), ass_time(end), num_font, i_pos, em, num_color, tag, row))
+            i_anim = it.get("item_anim", "list_reveal")
+            fs_item = "\\fs%.0f\\bord0\\shad0\\1c%s" % (em, num_color)
+            if i_anim == "list_reveal":
+                in_s = LIST_REVEAL_MS / 1000.0
+                t1 = min(t + in_s, end)
+                # 阶段 1：找位入场（scale 78→101→100 软过冲；纵向 14px 上移落定；容器继续缓慢上移）
+                d0 = _ly(t) + LIST_REVEAL_RISE * s
+                d1 = _ly(t1)
+                dur1 = max(1, int(round((t1 - t) * 1000)))
+                scale = ("\\fscx%d\\fscy%d\\t(0,%d,\\fscx%d\\fscy%d)\\t(%d,%d,\\fscx100\\fscy100)" % (
+                    LIST_REVEAL_SCALE_FROM, LIST_REVEAL_SCALE_FROM, LIST_REVEAL_PEAK_MS,
+                    LIST_REVEAL_SCALE_PEAK, LIST_REVEAL_SCALE_PEAK, LIST_REVEAL_PEAK_MS,
+                    LIST_REVEAL_MS))
+                out.append("Dialogue: 1,%s,%s,F_%s,,0,0,0,,{\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,%d)\\fad(%d,0)%s%s}%s%s" % (
+                    ass_time(t), ass_time(t1), num_font, x0 + pad, y + d0, x0 + pad, y + d1,
+                    dur1, a["item_fade"][0], scale, fs_item, tag, row))
+                # 阶段 2：落定后保持 100% 大小，只随容器匀速上移，到段尾按 item_fade[1] 淡出。
+                if end - t1 > 0.01:
+                    dend = _ly(end)
+                    dur2 = max(1, int(round((end - t1) * 1000)))
+                    out.append("Dialogue: 1,%s,%s,F_%s,,0,0,0,,{\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,%d)\\fad(0,%d)%s}%s%s" % (
+                        ass_time(t1), ass_time(end), num_font, x0 + pad, y + d1, x0 + pad, y + dend,
+                        dur2, a["item_fade"][1], fs_item, tag, row))
+            else:
+                # 旧 item_anim（slide_up / none）兼容保留（当前预设已统一为 list_reveal）。
+                i_pos = "\\an7\\pos(%.0f,%.0f)" % (x0 + pad, y)
+                if i_anim == "slide_up":
+                    i_pos = "\\an7\\move(%.0f,%.0f,%.0f,%.0f,0,300)" % (
+                        x0 + pad, y + a["item_slide"] * s, x0 + pad, y)
+                if i_anim != "none":
+                    i_pos += fade_tag(a, a["item_fade"])
+                out.append("Dialogue: 1,%s,%s,F_%s,,0,0,0,,{%s%s}%s%s" % (
+                    ass_time(t), ass_time(end), num_font, i_pos, fs_item, tag, row))
         return out
 
     pad = 0.11 * pw
@@ -1694,7 +1781,7 @@ def video_fx_chain(plan, W, H, img_offset=2, clips=None, a=None, torn=False, pap
 
     chain, last, n = "", "0:v", 0
     if hook:
-        # 大头伸出：整帧钩子片段（opaque H.264，30fps）在片头叠加，入场 0.20s 淡入、结束前 0.30s 淡出回原片；
+        # 钩子：整帧钩子片段（opaque H.264，30fps）在片头叠加，入场 0.20s 淡入、结束前 0.30s 淡出回原片；
         # 只在此处叠一次，后面的字幕细线/纸条与 ASS 字幕仍在它之上
         hi, ht = hook
         chain += ("[%d:v]setpts=PTS-STARTPTS,format=yuva420p,"
@@ -2282,7 +2369,7 @@ def build_ass(plan, W, H, a=None, torn=False):
             lines.extend(video_doc_lines(it, plan, W, H, s, a, torn))
             continue  # 视频讲解的标题由 ASS 绘制、讲解视频由 ffmpeg 叠进内容区，text 只作方案标注
         if kind == "hook":
-            continue  # 大头伸出：画面由 bighead.py 逐帧合成，text 只作方案标注
+            continue  # 钩子：画面由 bighead.py 逐帧合成，text 只作方案标注
         text = clean(it["text"])
         if not text:
             continue
@@ -2460,6 +2547,10 @@ def _md_rows(md, section):
 
 def export_text_plan(plan, out, src_name=None, style_pack="质感"):
     """出图/动视频之前先给用户确认的 .md 文案方案：样式表名字＋每段文本。"""
+    if style_pack == "高级感":
+        import premium_pack
+        premium_pack.RP = sys.modules[__name__]
+        return premium_pack.export_text_plan(plan, out, src_name)
     items = sorted(plan["items"], key=lambda i: float(i["start"]))
     name_of = lambda n: STYLE_ALIASES.get(n, n)
     vedio = os.path.basename(str(plan.get("video", "")))
@@ -2488,12 +2579,12 @@ def export_text_plan(plan, out, src_name=None, style_pack="质感"):
         "| 居中图片 | 重点展示一张图片（方案 A：压暗＋中央 60%） | 压暗衬字；图片素材层严格居中叠加 |",
         "| 显示md文档 | 播放一段 .md 提示词（文字较多） | 文档窗口：米白 `#F1E6D8` 底、80%宽文档纸面＋细边框、右上圆形人物小窗；正文按时间段匀速上下滚动 |",
         "| 视频讲解 | 播放一段讲解视频（顶部标题栏显示标题文案） | 文档窗口：卡片占满整屏（仅横贯顶部的标题栏＋右上圆形人物小窗）；讲解视频等比完整显示、在内容区居中播放 |",
-        ("| 大头伸出 | 视频开头钩子（必须 0 秒开始、至少 5 秒，段内只叠固定口播条） | 大头伸出：质感＝圆窗整头＋粉色手绘粉笔描边；撕纸感＝米白撕纸底＋整头肩膀贴纸＋撕纸白边 |"),
+        ("| 钩子 | 视频开头钩子（旧名「大头伸出」；必须 0 秒开始、至少 5 秒，段内只叠固定口播条） | 钩子：质感＝圆窗整头＋粉色手绘粉笔描边；撕纸感＝米白撕纸底＋整头肩膀贴纸＋撕纸白边 |"),
         ("| 金句 | 口播里的一句话金句，整屏正中清晰大字（1–3 行，自动缩字号） | "
          + ("金句底幕：画面压暗 55%＋模糊，逐行暖白撕纸便签条＋深藏青字，纸条随文字轻落淡入"
             if style_pack == "撕纸感" else
             "金句底幕：画面压暗 42%＋轻模糊，居中白色特黑体大字＋柔和投影＋上方奶油短线，淡入轻放大")),
-        "", "> 撕纸感风格包下：编号说明卡/大字强调/结尾/显示md文档/视频讲解换成撕纸纸面（满屏纸底、撕边、无视频标题栏），结尾大字改深藏青字并均分到圆头像左右两侧、与圆心同高；说明文字每行垫暖白便签纸条（深藏青字）；上下分行标题下方加撕纸横带；居中图片垫四边撕边拍立得纸衬；固定口播条改为白字＋柔和投影＋文字前的撕纸笔记本小图标（无底部撕纸细线）；大头伸出改为米白撕纸底＋整头肩膀贴纸＋撕纸白边（不开洞口）；金句改为逐行暖白撕纸便签条＋深藏青字。详见 `references/style_packs.md`。"
+        "", "> 撕纸感风格包下：编号说明卡/大字强调/结尾/显示md文档/视频讲解换成撕纸纸面（满屏纸底、撕边、无视频标题栏），结尾大字改深藏青字并均分到圆头像左右两侧、与圆心同高；说明文字每行垫暖白便签纸条（深藏青字）；上下分行标题下方加撕纸横带；居中图片垫四边撕边拍立得纸衬；固定口播条改为白字＋柔和投影＋文字前的撕纸笔记本小图标（无底部撕纸细线）；钩子（旧名「大头伸出」）改为米白撕纸底＋整头肩膀贴纸＋撕纸白边（不开洞口）；金句改为逐行暖白撕纸便签条＋深藏青字。详见 `references/style_packs.md`。"
         if style_pack == "撕纸感" else "> 画面外观按「质感」风格包执行，详见 `references/style_whitelist.md`。",
         "", "## 二、花字文本（按时间顺序）", "",
         "> 直接改「文本」列；换行写 `<br>`，`说明文字` 里细体/粗体用 `|` 分隔。改完告诉我再出图片。", "",
@@ -2618,7 +2709,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--plan", required=True)
     ap.add_argument("--style-pack", choices=STYLE_PACKS, default="质感",
-                    help="风格包：质感（克制淡变）或撕纸感（纸面淡变＋轻落/展开），默认质感")
+                    help="风格包：质感（克制淡变）、撕纸感（纸面淡变＋轻落/展开）或高级感（极简海盐，默认质感）")
     ap.add_argument("--output", default=None)
     ap.add_argument("--no-sfx", action="store_true")
     ap.add_argument("--sfx-volume", type=float, default=0.6)
@@ -2672,6 +2763,11 @@ def main():
                 sys.exit("章节「%s」起始 %.2fs 超过视频时长 %.2fs，请修改 chapters" % (nm, st, duration))
     elif not a.no_progress:
         print("提示：方案未写 chapters（章节划分），本次截图与成片不叠加章节进度条")
+    if a.style_pack == "高级感":
+        # 第三套风格包：极简海盐（独立滤镜链 + ASS 排版；不经过撕纸/质感旧管线）
+        import premium_pack
+        return premium_pack.run(plan, a, sys.modules[__name__], src, duration, W, H,
+                                has_audio, chapters, exe)
     anim_p = PACK_ANIM[a.style_pack]
     torn = (a.style_pack == "撕纸感")
     items = sorted(plan["items"], key=lambda i: i["start"])
@@ -2704,22 +2800,22 @@ def main():
     torn_papers = torn_paper_layers(plan, W, H, work) if torn else []
     paper_offset = img_offset + len(img_paths)
     paper_inputs = [(s, e, kind, paper_offset + i) for i, (s, e, kind, _) in enumerate(torn_papers)]
-    # 「大头伸出」开头钩子：逐帧人像分割 + 逐帧合成钩子片段（独立输入叠在片头）
+    # 「钩子」（旧名大头伸出）：逐帧人像分割 + 逐帧合成钩子片段（独立输入叠在片头）
     hook_plan = next((f for f in plan["video_fx"] if f.get("hook")), None)
     hook_path, hook_dur, hook_idx = None, None, None
     if hook_plan:
         hend = float(hook_plan["end"])
         if hend > duration + 0.02:
             shutil.rmtree(work, ignore_errors=True)
-            sys.exit("「大头伸出」结束时间 %.2fs 超过视频时长 %.2fs" % (hend, duration))
+            sys.exit("「钩子」结束时间 %.2fs 超过视频时长 %.2fs" % (hend, duration))
         import bighead
-        print("大头伸出（%s）：正在生成开头钩子段 0–%.2fs（逐帧抠像）…" % (a.style_pack, hend))
+        print("钩子（%s）：正在生成开头钩子段 0–%.2fs（逐帧抠像）…" % (a.style_pack, hend))
         try:
             hook_path, hook_dur = bighead.render_hook(
                 src, os.path.join(work, "hook.mp4"), a.style_pack, hend, W, H, work)
         except Exception as e:
             shutil.rmtree(work, ignore_errors=True)
-            sys.exit("大头伸出渲染失败: %s" % e)
+            sys.exit("钩子渲染失败: %s" % e)
         hook_idx = paper_offset + len(torn_papers)
     pre, last = video_fx_chain(plan, W, H, img_offset, clips, anim_p,
                                torn=torn, papers=paper_inputs, paper_offset=paper_offset,

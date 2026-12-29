@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""大头伸出（视频开头钩子）渲染器。
+"""钩子（旧名「大头伸出」）开头钩子渲染器（质感 / 撕纸感）。
 
 质感  ＝ 圆窗大头 + 粉色手绘粉笔描边（圆外同一画面压暗轻模糊）
 撕纸感＝ 满屏米白撕纸底 + 整头/肩膀抠像贴纸 + 撕纸白边（无墨线、无洞口画面）
@@ -707,7 +707,7 @@ def render_hook(src, out_path, style_pack, end, W, H, work, fps=30, max_frames=N
 
 
 def main():
-    ap = argparse.ArgumentParser(description="大头伸出（开头钩子）独立渲染，调试用")
+    ap = argparse.ArgumentParser(description="钩子（旧名大头伸出）开头钩子独立渲染，调试用（仅质感/撕纸感；高级感不调用）")
     ap.add_argument("--video", required=True)
     ap.add_argument("--style-pack", choices=("质感", "撕纸感"), default="质感")
     ap.add_argument("--end", type=float, default=5.0)

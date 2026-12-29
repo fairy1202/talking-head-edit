@@ -213,4 +213,7 @@ def draw_progress_frame(img, t, duration, chapters, style_pack="质感", avatar_
     base = img.convert("RGBA")
     if style_pack == "撕纸感":
         return _torn_frame(base, t, duration, chapters, avatar_path)
+    if style_pack == "高级感":
+        from premium_progress import draw_frame
+        return draw_frame(base, t, duration, chapters, avatar_path)
     return _quality_frame(base, t, duration, chapters, avatar_path)
