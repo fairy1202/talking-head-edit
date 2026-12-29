@@ -4,7 +4,7 @@
 
 由 render_preview.py 在 --style-pack 高级感 时调用；复用主脚本的白名单展开、校验、
 文案方案、口播字幕几何与音效合成，仅替换画面与文字排版：
-  画布＝雾蓝→海盐白→奶白渐变；方块前标记全部取消，固定口播条为纯文字；
+  画布＝雾蓝→海盐白→奶白渐变；固定口播条采用 D 方案：深海蓝半透明圆角框＋雾白细描边＋雾白字，无前置标记；
   进度条游标为技能原始卡通头像；05/06/08/09/11 的人物取景全部为正方形；
   「钩子」（旧名大头伸出）为居中的圆角矩形视频框，不做抠像。
 """
@@ -453,35 +453,64 @@ def _caption_specs():
         "居中图片": (960, 1014, 42, False, 1560),
         "显示md文档": (960, 1018, 40, False, 1600),
         "视频讲解": (960, 960, 44, True, 1180),
-        "钩子": (960, 873, 53, True, 1220),
+        "钩子": (960, 990, 52, True, 1500),
         "金句": (960, 1018, 44, False, 1600),
     }
 
 
 def _ass_caption(it, ctx):
+    """固定口播条 D 方案：深海蓝半透明圆角框＋雾白细描边＋雾白字；无前置标记。"""
     a = ctx.anim
     act = _overlap_style(it, ctx.plan)
-    cx0, cy0, base, light, max_w0 = _caption_specs().get(act, _caption_specs()["固定口播条"])
+    cx0, cy0, base, _light, max_w0 = _caption_specs().get(act, _caption_specs()["固定口播条"])
     text = RP.clean(it.get("text") or "")
     if not text:
         return []
-    em = _fit(text, base * ctx.s, max_w0 * ctx.sx, "semibold", 18 * ctx.s)
-    x, y = ctx.X(cx0), ctx.Y(cy0)
+    lines = [ln for ln in text.split("\\N")]
+    em = max(40 * ctx.s, base * ctx.s - 6 * ctx.s)
+    padx = lambda e: max(28.0 * ctx.s, 0.62 * e)
+    pady = lambda e: max(12.0 * ctx.s, 0.26 * e)
+    max_w = max_w0 * ctx.sx
+    for _ in range(6):
+        tw = max(_text_w(line, em, "semibold") for line in lines)
+        bw = tw + 2 * padx(em)
+        if bw <= max_w + 0.5:
+            break
+        scale = max(0.45, (max_w - 2 * padx(em)) / max(1.0, tw))
+        em *= scale
+    px, py = padx(em), pady(em)
+    tw = max(_text_w(line, em, "semibold") for line in lines)
+    bw = int(round(tw + 2 * px))
+    bh = int(round(em * 1.34 * max(1, len(lines)) + 2 * py))
+    cx, cy = ctx.X(cx0), ctx.Y(cy0)
+    if act == "钩子":
+        # 硬保证：钩子字幕框完全位于视频画框（底边 y=908）之下、画面底边之上。
+        top_limit, bot_limit = ctx.Y(932), ctx.Y(1062)
+        if bh > bot_limit - top_limit:
+            k = (bot_limit - top_limit) / float(bh)
+            em *= k
+            px, py = padx(em), pady(em)
+            tw = max(_text_w(line, em, "semibold") for line in lines)
+            bw = int(round(tw + 2 * px))
+            bh = int(round(em * 1.34 * max(1, len(lines)) + 2 * py))
+        cy = max(cy, top_limit + bh / 2.0)
+    r = max(6.0, 20.0 * ctx.s)
     s, e = float(it["start"]), float(it["end"])
     fade = _fad(a["caption_fade"])
-    fs = _ass_fs(em, "F_semibold", ctx.platform)
     out = []
-    if light:
-        # 白字下单独铺一层柔和深色投影，不糊白字
-        sh_tags = "\\an5\\pos(%.1f,%.1f)\\fs%.1f\\bord0\\shad0\\blur%.1f\\1c&H000000&\\1a&H99&%s" % (
-            x, y + 3 * ctx.s, fs, max(2, 3.0 * ctx.s), fade)
-        out.append("Dialogue: 0,%s,%s,F_semibold,,0,0,0,,{%s}%s" % (
-            RP.ass_time(s), RP.ass_time(e), sh_tags, text))
-    tags = "\\an5\\pos(%.1f,%.1f)\\fs%.1f\\bord0\\shad0%s%s" % (
-        x, y, fs, _col(HEX_WHITE if light else HEX_INK), fade)
-    out.append("Dialogue: 0,%s,%s,F_semibold,,0,0,0,,{%s}%s" % (RP.ass_time(s), RP.ass_time(e), tags, text))
+    # 轻微底部投影，增强半透框在人物与亮背景上的层次
+    shadow_path = RP.rounded_bar(cx, cy + 5 * ctx.s, bw, bh, r)
+    out.append("Dialogue: 0,%s,%s,F_regular,,0,0,0,,{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\blur%.1f\\1c%s\\1a&H9E&%s}%s{\\p0}" % (
+        RP.ass_time(s), RP.ass_time(e), max(2.0, 7.0 * ctx.s), RP.ass_color("#172B37"), fade, shadow_path))
+    # D 方案框体：深海蓝半透明 + 雾白 2px 描边（ASS α 值：0=不透明，255=全透明）
+    box_path = RP.rounded_bar(cx, cy, bw, bh, r)
+    out.append("Dialogue: 1,%s,%s,F_regular,,0,0,0,,{\\an7\\pos(0,0)\\p1\\bord%.1f\\shad0\\1c%s\\1a&H85&\\3c%s\\3a&H09&%s}%s{\\p0}" % (
+        RP.ass_time(s), RP.ass_time(e), max(1.0, 2.0 * ctx.s), RP.ass_color(HEX_INK), RP.ass_color(HEX_WHITE),
+        fade, box_path))
+    fs = _ass_fs(em, "F_semibold", ctx.platform)
+    out.append("Dialogue: 2,%s,%s,F_semibold,,0,0,0,,{\\an5\\pos(%.1f,%.1f)\\fs%.1f\\bord0\\shad0\\1c%s%s}%s" % (
+        RP.ass_time(s), RP.ass_time(e), cx, cy, fs, RP.ass_color(HEX_WHITE), fade, text))
     return out
-
 
 def _ass_panel(it, ctx):
     a = ctx.anim
@@ -906,7 +935,8 @@ def _prepare_layers(ctx, factory, exe):
         elif style == "金句":
             layers += _win_block(factory, ctx, (878, 222, 164, 164), s, e, r=16, border=5, blur=20, dy=13, opacity=38)
         elif style == "钩子":
-            layers += _win_block(factory, ctx, (280, 216, 1360, 764), s, e, r=36, border=4, blur=34, dy=22, opacity=54)
+            # 画面缩为 1280×720 并上移；下方 (960,990) 留给 D 口播条，字幕不压画面
+            layers += _win_block(factory, ctx, (320, 188, 1280, 720), s, e, r=36, border=4, blur=34, dy=22, opacity=54)
         elif style == "居中图片":
             T = max(0.02, e - s)
             fin, fout = _fade_dur(ctx, T)
@@ -940,7 +970,7 @@ def _prepare_layers(ctx, factory, exe):
                                    clip=clip, clip_dur=cd, fin=fin, fout=fout, no_out=False))
             layers += _win_block(factory, ctx, (1536, 192, 216, 216), s, e, r=22, border=8, blur=26, dy=13, opacity=56)
         # 固定口播条 本身不需要独立花字图层；只在没有其他版式的间隙用默认 01 满幅视频
-    # 口播条只覆盖、没有其他版式的时间段：显示默认 01 视频画幅（纯文字口播条样式）
+    # 口播条只覆盖、没有其他版式的时间段：显示默认 01 视频画幅（D 方案口播条样式）
     caps = [(float(it["start"]), float(it["end"])) for it in ctx.plan["items"] if it.get("kind") == "caption"]
     cover = [(float(it["start"]), float(it["end"])) for it in ctx.plan["items"] if it.get("kind") != "caption"]
     for gs, ge in _subtract(caps, cover):
@@ -1181,10 +1211,10 @@ def export_text_plan(plan, out, src_name=None):
         "- 方案：`%s`" % (src_name or "剪辑方案.json"),
         "- 风格包：`高级感`（极简海盐配色）",
         "- 章节划分：%s" % (ch_summary if chapters else "未填写 chapters（请在方案 JSON 顶层补上，截图与成片会自动叠加章节进度条）"),
-        "- 口播字幕：`固定口播条`（全片统一；纯文字、无前置方块标记、无边框/底色；视频画幅内为雾白字＋柔影，浅色页面版式内自动切为深海墨字，字体字重不变）",
+        "- 口播字幕：`固定口播条`（全片统一采用 D 方案：深海蓝半透明圆角框＋雾白 2px 细描边＋雾白 semibold 字，无前置方块标记；按所在版式自动落位，字号过长自动缩）",
         "", "## 一、样式表（锁定，只有名字和文本可改）", "",
         "| 样式名 | 用途 | 高级感 · 极简海盐处理 |", "|---|---|---|",
-        "| 固定口播条 | 逐句口播字幕 | 纯文字、无标记；按所在版式自动落到画幅内或页面底部 |",
+        "| 固定口播条 | 逐句口播字幕 | D 方案：深海蓝半透圆角框＋雾白边＋雾白字；无前置标记；按所在版式自动落位；钩子下方落位不压画面 |",
         "| 编号说明卡 | 一个主题＋2–5 条并列要点 | 海盐白画布左文右画幅；标题＋①②③ 要点 |",
         "| 说明文字 | 长句解释、分步骤、总结 | 满幅视频压暗；两行分列人物左右 |",
         "| 上下分行标题 | 章节、概念标题 | 小引题＋大标题＋可选步骤提示；右侧圆角白边视频 |",
@@ -1209,7 +1239,7 @@ def export_text_plan(plan, out, src_name=None):
         lines.append("| %d | %.2f–%.2f | %s | %s |" % (
             idx, float(it["start"]), float(it["end"]), n, RP._md_cell(it.get("text", ""))))
     lines += ["", "## 三、口播文稿（固定口播条）", "",
-              "> 口播文案同样可改；样式固定：纯文字、无前置标记、无边框底色，落点随版式自动切换。", "",
+              "> 口播文案同样可改；样式固定为 D 方案：深海蓝半透框＋雾白边＋雾白字、无前置标记，落点随版式自动切换。", "",
               "| 序号 | 时间 | 文本 |", "|---|---|---|"]
     for idx, it in enumerate(items, 1):
         if name_of(it.get("style")) != "固定口播条":
