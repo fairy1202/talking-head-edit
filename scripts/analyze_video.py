@@ -5,7 +5,7 @@
     python3 analyze_video.py --input 视频路径 [--every 2] [--out 输出目录]
 
 默认把结果写到当前工作目录下的 <视频名>_探片/，不往视频所在目录写文件。
-新视频的文字、动效与画面处理已锁定为 14 个命名样式（见 SKILL.md 与 references/style_whitelist.md）；
+新视频只使用七套配色包（海盐蓝 / 雾玫粉 / 杏桃香槟 / 薰衣月砂 / 森雾亚麻 / 晴空柔黄 / 竹月茶金）共用的 12 个锁定样式（见 SKILL.md 与 references/premium_style_pack.md）；
 本脚本只给出时长、画幅、底部亮度、是否明暗混杂与画面主色等事实，不给花字配色建议，口播字幕样式见 analysis.json 的 caption_style。
 
 输出：
@@ -24,9 +24,9 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw
 
-# 口播字幕唯一固定样式（用户记下来的样式），不随背景改变
-CAPTION_STYLE = {"text_color": "#FFFFFF", "box_color": "#1E1C18", "box_alpha": 0.18, "font": "regular",
-                 "size": 56, "bar_height": 1.65, "pad_x": 0.55, "radius": 0.12}
+# 口播字幕锁定为 D 方案；具体颜色由第 6 步确认的配色包决定，探片阶段不预设
+CAPTION_STYLE = {"style": "D", "box_alpha": 0.48, "font": "semibold", "size": 52,
+                 "bar_height": 1.34, "pad_x": 0.62, "radius": 20}
 
 TONES = {"dark": "偏暗", "light": "偏亮", "warm": "暖调", "mid": "中间调"}
 
@@ -198,15 +198,15 @@ def main():
     contact_sheet(frames, labels, os.path.join(out, "contact.jpg"))
 
     print("%s  %dx%s  时长 %.1fs  音轨:%s  抽帧 %d 张" % (src, W, H, duration, "有" if has_audio else "无", len(frames)))
-    print("口播字幕固定样式（全片统一，不按背景换）: %s 常规黑体 / 字色 %s / 底条 %s %.0f%%" % (
-        CAPTION_STYLE["size"], CAPTION_STYLE["text_color"], CAPTION_STYLE["box_color"], CAPTION_STYLE["box_alpha"] * 100))
+    print("口播字幕锁定为 D 方案（%.0f%% 半透明框、semibold）；配色包待剪辑方案确认后推荐" % (
+        CAPTION_STYLE["box_alpha"] * 100))
     print("%-14s %-8s %-8s %-9s %s" % ("时间段", "背景明暗", "明暗混杂", "底部亮度", "画面主色"))
     for seg, s in zip(result, merged):
         seg_lum = float(np.mean([stats[i]["lum_bottom"] for i in s["frames"]]))
         print("%-14s %-11s %-9s %-10.2f %s" % (
             "%.1f-%.1fs" % (seg["start"], seg["end"]), seg["tone"],
             "是" if seg["mixed"] else "否", seg_lum, seg["bg_hex"]))
-    print("提示：探片只给画幅/构图/亮度参考，不给配色建议；样式只能从 14 个命名样式里选。")
+    print("提示：探片只给画幅/构图/亮度参考；配色包在剪辑方案确认后推荐、经用户确认再出图。")
     print("\n已输出: " + out)
 
 

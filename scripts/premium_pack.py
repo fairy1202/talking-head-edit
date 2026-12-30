@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""高级感 · 极简海盐风格包（第三套风格包）渲染实现。
+"""海盐蓝 / 雾玫粉 / 杏桃香槟 / 薰衣月砂 / 森雾亚麻 / 晴空柔黄 / 竹月茶金七套配色包的渲染实现。
 
-由 render_preview.py 在 --style-pack 高级感 时调用；复用主脚本的白名单展开、校验、
+由 render_preview.py 在 --style-pack 海盐蓝|雾玫粉|杏桃香槟|薰衣月砂|森雾亚麻|晴空柔黄|竹月茶金 时调用；复用主脚本的白名单展开、校验、
 文案方案、口播字幕几何与音效合成，仅替换画面与文字排版：
-  画布＝雾蓝→海盐白→奶白渐变；固定口播条采用 D 方案：深海蓝半透明圆角框＋雾白细描边＋雾白字，无前置标记；
-  进度条游标为技能原始卡通头像；05/06/08/09/11 的人物取景全部为正方形；
+  七套配色共用同一套 12 个样式、几何与动画，只替换颜色与同色系罗盘游标；
+  固定口播条采用 D 方案：深色半透明圆角框＋浅色细描边＋浅色字，无前置标记；
+  05/06/08/09/11 的人物取景全部为正方形；
   「钩子」（旧名大头伸出）为居中的圆角矩形视频框，不做抠像。
 """
 import glob
@@ -23,9 +24,11 @@ from functools import lru_cache
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from style_palettes import PALETTES
+
 RP = None
 
-# ---------- 极简海盐四色 ----------
+# ---------- 配色包默认值（set_style_pack 会按配色包覆盖） ----------
 SEA_WHITE = (248, 249, 244)
 SEA_BLUE = (168, 195, 214)
 SEA_MIST = (219, 233, 234)
@@ -48,6 +51,28 @@ HEX_INK = "#273A46"
 HEX_MUTED = "#718895"
 HEX_MUTED_LIGHT = "#92A8B3"
 HEX_WHITE = "#FBFDF8"
+# 以下默认值会在 set_style_pack() 中被七套配色覆盖
+HEX_INK_SOFT = "#384E5B"
+HEX_BODY = "#475D6A"
+HEX_ACCENT = "#A8C3D6"
+HEX_ACCENT_LIGHT = "#BAD2DD"
+HEX_KEY_LEFT = "#415869"
+HEX_CAPTION_SHADOW = "#172B37"
+SCRIM = (29, 47, 59)
+DOC_OUTLINE = (210, 224, 228)
+DOC_TITLE_BG = (237, 245, 247)
+DOC_LINE = (204, 221, 227)
+DOC_DOTS = (168, 195, 214)
+
+
+def set_style_pack(name):
+    """切换当前进程使用的配色包（只改颜色，不改版式）。"""
+    if name not in PALETTES:
+        raise ValueError("未知配色包：%s（可选：%s）" % (name, " / ".join(PALETTES)))
+    globals().update(PALETTES[name])
+
+
+set_style_pack("海盐蓝")
 
 WINDOW_RADIUS = 38
 CARD_SHADOW_BLUR = 30
@@ -276,7 +301,7 @@ class AssetFactory:
         m = _rounded_mask(max(2, w - 2 * inset), max(2, h - 2 * inset), max(0, r - inset), ss=3)
         mm = Image.new("L", (W, H), 0)
         mm.paste(m, (x + inset, y + inset))
-        lay = Image.new("RGBA", (W, H), (29, 47, 59, 0))
+        lay = Image.new("RGBA", (W, H), SCRIM + (0,))
         lay.putalpha(mm.point(lambda v: int(v * alpha / 255.0)))
         p = self._path("scrim")
         lay.save(p)
@@ -295,17 +320,17 @@ class AssetFactory:
         out.alpha_composite(lay)
         d = ImageDraw.Draw(out, "RGBA")
         d.rounded_rectangle((x, y, x + w - 1, y + h - 1), radius=r, fill=WHITE + (255,),
-                            outline=(210, 224, 228, 255), width=max(1, int(round(border))))
+                            outline=DOC_OUTLINE + (255,), width=max(1, int(round(border))))
         # 标题栏：顶部圆角 + 底部直角
         d.rounded_rectangle((x + 1, y + 1, x + w - 1, y + title_h), radius=max(1, r - 1),
-                            fill=(237, 245, 247, 255))
-        d.rectangle((x + 1, y + r, x + w - 1, y + title_h), fill=(237, 245, 247, 255))
-        d.line((x, y + title_h, x + w, y + title_h), fill=(204, 221, 227, 255), width=max(1, int(round(border))))
+                            fill=DOC_TITLE_BG + (255,))
+        d.rectangle((x + 1, y + r, x + w - 1, y + title_h), fill=DOC_TITLE_BG + (255,))
+        d.line((x, y + title_h, x + w, y + title_h), fill=DOC_LINE + (255,), width=max(1, int(round(border))))
         for i in range(3):
             cx = x + 34 + i * 25
             cy = y + title_h / 2.0 - 1
             rr = max(3, 6)
-            d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), fill=(168, 195, 214, 255))
+            d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), fill=DOC_DOTS + (255,))
         p = self._path("doccard")
         out.save(p)
         return p
@@ -353,14 +378,263 @@ class AssetFactory:
         out.save(p)
         return p, (x, y, iw, ih)
 
+    def ending_card(self, it):
+        """整屏「结尾卡片」：海盐渐变＋标题＋圆角对照表，一次性渲染成一张静态图。"""
+        p = self._path("endingcard")
+        _render_ending_card(it, self.W, self.H).save(p)
+        return p
+
+
+# ---------- 结尾卡片（方案 A · 一页总表） ----------
+_CARD_ASCII = r"[A-Za-z0-9_][A-Za-z0-9_./+\-()]*"
+_CARD_TOKEN_RE = re.compile(_CARD_ASCII + r"| +|.", re.S)
+_CARD_NO_START = set("，。；：、！？）】》」』”’…—")
+_CARD_NO_END = set("（【《「『“‘")
+
+
+def _card_font(size, weight="regular", family="pf"):
+    if family == "hn":
+        return _hn(size, weight)
+    if family == "mono":
+        return _mono(size)
+    return _pf(size, weight)
+
+
+def _card_tracked_width(text, font, tracking):
+    return sum(font.getlength(ch) for ch in text) + tracking * max(0, len(text) - 1)
+
+
+def _card_draw_tracked(draw, x, y, text, font, fill, tracking, anchor="l"):
+    total = _card_tracked_width(text, font, tracking)
+    if anchor == "r":
+        x -= total
+    elif anchor == "m":
+        x -= total / 2.0
+    for ch in text:
+        draw.text((x, y), ch, font=font, fill=fill, anchor="ls")
+        x += font.getlength(ch) + tracking
+
+
+def _card_para_wrap(text, font, max_w):
+    """中文逐字可断、英文词不拆、标点不悬在行首的均衡断行。"""
+    tokens = _CARD_TOKEN_RE.findall(text)
+    if not tokens:
+        return [""]
+    n = len(tokens)
+    greedy, cur = [], ""
+    for t in tokens:
+        if font.getlength(cur + t) <= max_w or not cur.strip():
+            cur += t
+        else:
+            greedy.append(cur.strip())
+            cur = t.lstrip()
+    if cur.strip():
+        greedy.append(cur.strip())
+    nlines = len(greedy)
+    if nlines == 1:
+        return greedy
+    inf = float("inf")
+    dp = [[inf] * (n + 1) for _ in range(nlines + 1)]
+    prev = [[-1] * (n + 1) for _ in range(nlines + 1)]
+    dp[0][0] = 0.0
+    for k in range(1, nlines + 1):
+        for j in range(1, n + 1):
+            for i in range(j - 1, -1, -1):
+                ln = "".join(tokens[i:j]).strip()
+                if not ln:
+                    continue
+                w = font.getlength(ln)
+                if w > max_w + 0.25:
+                    continue
+                if ln[0] in _CARD_NO_START or ln[-1] in _CARD_NO_END:
+                    continue
+                if dp[k - 1][i] == inf:
+                    continue
+                rag = (max_w - w) ** 2
+                bonus = -120.0 if (j < n and ln[-1] in "，。；：、") else 0.0
+                cost = dp[k - 1][i] + rag + bonus
+                if cost < dp[k][j]:
+                    dp[k][j] = cost
+                    prev[k][j] = i
+    if dp[nlines][n] == inf:
+        return greedy
+    out, j = [], n
+    for k in range(nlines, 0, -1):
+        i = prev[k][j]
+        if i < 0:
+            return greedy
+        out.append("".join(tokens[i:j]).strip())
+        j = i
+    return list(reversed(out))
+
+
+def _card_cell_lines(text, font, max_w):
+    raw = str(text or "").replace("\\N", "\n").replace("\\n", "\n")
+    out = []
+    for para in raw.split("\n"):
+        out.extend(_card_para_wrap(para, font, max_w) if para.strip() else [""])
+    return out
+
+
+def _render_ending_card(it, W, H):
+    """按 1920×1080 基准等比绘制；卡片自带渐变底，随后由 ffmpeg 按时间淡入。"""
+    if abs(W / float(H) - 16 / 9.0) > 0.025:
+        raise ValueError("结尾卡片仅支持 16:9 画幅（当前 %dx%d）" % (W, H))
+    s = W / 1920.0
+    img = _ease_bg(W, H, seed=7)
+    d = ImageDraw.Draw(img, "RGBA")
+    px = lambda v: v * s
+
+    def fit_font(text, base, minimum, max_w, weight="regular", family="pf"):
+        size = float(base)
+        while size > minimum:
+            f = _card_font(size * s, weight, family)
+            if f.getlength(text) <= max_w * s:
+                return f, size
+            size -= 1
+        f = _card_font(size * s, weight, family)
+        if f.getlength(text) > max_w * s:
+            raise ValueError("结尾卡片文字过长，无法放入锁定版式：%s" % text[:36])
+        return f, size
+
+    title = " ".join(str(it.get("title") or "").split())
+    subtitle = " ".join(str(it.get("subtitle") or "").split())
+    rows = it.get("rows") or []
+    if not title:
+        raise ValueError("结尾卡片缺少标题")
+    if not (2 <= len(rows) <= 5):
+        raise ValueError("结尾卡片 rows 必须为 2–5 行")
+    eyebrow = it.get("eyebrow")
+    if eyebrow is None:
+        eyebrow = "ENDING NOTES  /  DSH MODES"
+    eyebrow = str(eyebrow)
+    badge_label = it.get("badge_label")
+    if badge_label is None or not str(badge_label).strip():
+        badge_label = "MODES TOTAL"
+    badge_label = str(badge_label)
+
+    # 顶部：小眉题 / 主标题 / 副题 / 右侧大号数量
+    if eyebrow.strip():
+        fam = "pf" if _has_cjk(eyebrow) else "hn"
+        f, size = fit_font(eyebrow, 21, 11, 1100, "regular", fam)
+        _card_draw_tracked(d, px(96), px(181), eyebrow, f, (MUTED + (255,)),
+                           px(2.4 if fam == "hn" else 1.0))
+    f, tsize = fit_font(title, 70, 30, 1460, "semibold", "pf")
+    d.text((px(94), px(260)), title, font=f, fill=INK, anchor="ls")
+    if subtitle:
+        f, _ = fit_font(subtitle, 28, 18, 1460, "regular", "pf")
+        d.text((px(97), px(309)), subtitle, font=f, fill=MUTED, anchor="ls")
+    count_text = "%02d" % len(rows)
+    d.text((px(1834), px(266)), count_text, font=_hn(120 * s, "light"),
+           fill=SEA_BLUE + (235,), anchor="rs")
+    if badge_label.strip():
+        fam = "pf" if _has_cjk(badge_label) else "hn"
+        f, _ = fit_font(badge_label, 17, 10, 260, "regular", fam)
+        _card_draw_tracked(d, px(1834), px(302), badge_label, f, (MUTED + (255,)),
+                           px(1.9 if fam == "hn" else 0.6), anchor="r")
+
+    # 白卡与柔和投影
+    box = (int(round(px(84))), int(round(px(346))), int(round(px(1836))), int(round(px(1028))))
+    radius = max(2, int(round(px(34))))
+    shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle(
+        (box[0], box[1] + int(round(px(16))), box[2], box[3] + int(round(px(16)))),
+        radius=radius, fill=SHADOW + (40,))
+    img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(max(1.0, px(30)))))
+    panel = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(panel).rounded_rectangle(
+        box, radius=radius, fill=WHITE + (158,), outline=(255, 255, 255, 215),
+        width=max(1, int(round(px(2)))))
+    img.alpha_composite(panel)
+    d = ImageDraw.Draw(img, "RGBA")
+
+    x_idx, x_name = 128, 168
+    seps = [434, 1088, 1422]
+    cols = [
+        (460, 610, "它是什么  /  PM 视角"),
+        (1114, 304, "适合场景"),
+        (1448, 350, "边界 / 提醒"),
+    ]
+    header_y = 386
+    d.text((px(124), px(header_y)), "模式", font=_pf(21 * s, "semibold"), fill=MUTED, anchor="lm")
+    for x, _mw, label in cols:
+        d.text((px(x), px(header_y)), label, font=_pf(21 * s, "semibold"), fill=MUTED, anchor="lm")
+        d.line((px(x), px(header_y - 25), px(x + 26), px(header_y - 25)),
+               fill=SEA_BLUE + (220,), width=max(1, int(round(px(3)))))
+    top, bottom = 408, 1010
+    row_h = (bottom - top) / float(len(rows))
+    d.line((px(124), px(top - 1), px(1796), px(top - 1)), fill=HAIRLINE + (150,),
+           width=max(1, int(round(px(2)))))
+    for sx in seps:
+        d.line((px(sx), px(366), px(sx), px(bottom)), fill=HAIRLINE + (72,),
+               width=max(1, int(round(px(1)))))
+
+    # 先确认字号能让所有行放进各自行高（5 行时与原方案一致为 30px）
+    body_size = None
+    body_font = None
+    body_line_h = None
+    cell_cache = None
+    for candidate in range(30, 19, -1):
+        f = _pf(candidate * s, "regular")
+        lh = candidate * 1.43
+        cache = []
+        fits = True
+        for row in rows:
+            row_cache = []
+            for key, width in (("what", 610), ("fit", 304), ("boundary", 350)):
+                lines = _card_cell_lines(row.get(key, ""), f, px(width))
+                row_cache.append(lines)
+                text_h = (len(lines) - 1) * px(lh) + px(candidate * 1.30)
+                if text_h > px(row_h - 8):
+                    fits = False
+            cache.append(row_cache)
+        if fits:
+            body_size, body_font, body_line_h, cell_cache = candidate, f, lh, cache
+            break
+    if body_font is None:
+        raise ValueError("结尾卡片正文过长，已超出锁定版式的可读字号范围")
+
+    for i, row in enumerate(rows):
+        cy = top + (i + 0.5) * row_h
+        if i:
+            d.line((px(124), px(top + i * row_h), px(1796), px(top + i * row_h)),
+                   fill=HAIRLINE + (112,), width=max(1, int(round(px(1)))))
+        d.text((px(x_idx), px(cy + 2)), "%02d" % (i + 1), font=_hn(22 * s, "light"),
+               fill=MUTED_LIGHT, anchor="lm")
+        # 模式名（超长时只缩字号，不换行不截断）
+        name = str(row.get("name") or "").strip()
+        name_size = 38
+        while name_size > 18 and _pf(name_size * s, "semibold").getlength(name) > px(244):
+            name_size -= 1
+        if _pf(name_size * s, "semibold").getlength(name) > px(244):
+            raise ValueError("结尾卡片模式名过长：%s" % name)
+        d.text((px(x_name), px(cy - 13)), name, font=_pf(name_size * s, "semibold"),
+               fill=INK, anchor="lm")
+        tag = str(row.get("tag") or "").strip()
+        tag_size = 19
+        while tag_size > 11 and _mono(tag_size * s).getlength(tag) > px(244):
+            tag_size -= 1
+        if _mono(tag_size * s).getlength(tag) > px(244):
+            raise ValueError("结尾卡片英文标识过长：%s" % tag)
+        d.text((px(x_name + 2), px(cy + 29)), tag, font=_mono(tag_size * s),
+               fill=MUTED_LIGHT, anchor="lm")
+        for (x, _mw, _label), lines in zip(cols, cell_cache[i]):
+            yy = cy - (len(lines) - 1) * body_line_h / 2.0
+            for line in lines:
+                d.text((px(x), px(yy)), line, font=body_font, fill=BODY, anchor="lm")
+                yy += body_line_h
+    return img
+
+
 # ---------- ASS ----------
 class Ctx:
-    def __init__(self, plan, W, H, anim, platform):
+    def __init__(self, plan, W, H, anim, platform, duration=None):
         self.plan, self.W, self.H = plan, W, H
         self.sx, self.sy = W / 1920.0, H / 1080.0
         self.s = self.sy
         self.anim = anim
         self.platform = platform
+        self.duration = duration
 
     def X(self, v):
         return v * self.sx
@@ -501,7 +775,7 @@ def _ass_caption(it, ctx):
     # 轻微底部投影，增强半透框在人物与亮背景上的层次
     shadow_path = RP.rounded_bar(cx, cy + 5 * ctx.s, bw, bh, r)
     out.append("Dialogue: 0,%s,%s,F_regular,,0,0,0,,{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\blur%.1f\\1c%s\\1a&H9E&%s}%s{\\p0}" % (
-        RP.ass_time(s), RP.ass_time(e), max(2.0, 7.0 * ctx.s), RP.ass_color("#172B37"), fade, shadow_path))
+        RP.ass_time(s), RP.ass_time(e), max(2.0, 7.0 * ctx.s), RP.ass_color(HEX_CAPTION_SHADOW), fade, shadow_path))
     # D 方案框体：深海蓝半透明 + 雾白 2px 描边（ASS α 值：0=不透明，255=全透明）
     box_path = RP.rounded_bar(cx, cy, bw, bh, r)
     out.append("Dialogue: 1,%s,%s,F_regular,,0,0,0,,{\\an7\\pos(0,0)\\p1\\bord%.1f\\shad0\\1c%s\\1a&H85&\\3c%s\\3a&H09&%s}%s{\\p0}" % (
@@ -547,7 +821,7 @@ def _ass_panel(it, ctx):
             _ass_fs(num_em, "F_regular", ctx.platform), _col(HEX_MUTED), fade, num))
         out.append("Dialogue: 1,%s,%s,F_regular,,0,0,0,,{\\an4\\move(%.1f,%.1f,%.1f,%.1f,0,240)\\fs%.1f\\bord0\\shad0%s%s}%s" % (
             RP.ass_time(t), RP.ass_time(e), ctx.X(207), cy + 14 * ctx.s, ctx.X(207), cy,
-            fs_b, _col("#384E5B"), fade, row))
+            fs_b, _col(HEX_INK_SOFT), fade, row))
     return out
 
 def _ass_emphasis(it, ctx):
@@ -612,7 +886,7 @@ def _ass_title2(it, ctx):
     out = []
     y = top
     out.append(_shape(ctx.X(175), y + small_h + 18 * ctx.s, 62 * ctx.sx, 3 * ctx.s, 1.5 * ctx.s,
-                      "#A8C3D6", s, e, a["title_fade"], no_out=False))
+                      HEX_ACCENT, s, e, a["title_fade"], no_out=False))
     if small:
         fs = _ass_fs(small_em, "F_regular", ctx.platform)
         out.append("Dialogue: 1,%s,%s,F_regular,,0,0,0,,{\\an7\\pos(%.1f,%.1f)\\fs%.1f\\bord0\\shad0%s%s}%s" % (
@@ -628,7 +902,7 @@ def _ass_title2(it, ctx):
         y += 28 * ctx.s
         fs = _ass_fs(hint_em, "F_regular", ctx.platform)
         out.append("Dialogue: 1,%s,%s,F_regular,,0,0,0,,{\\an7\\pos(%.1f,%.1f)\\fs%.1f\\bord0\\shad0%s%s}%s" % (
-            RP.ass_time(s), RP.ass_time(e), ctx.X(140), y, fs, _col("#475D6A"), _fad(a["item_fade"]), hint))
+            RP.ass_time(s), RP.ass_time(e), ctx.X(140), y, fs, _col(HEX_BODY), _fad(a["item_fade"]), hint))
     return out
 
 
@@ -647,8 +921,8 @@ def _ass_key(it, ctx):
     # 上下细线只画在本条目负责的一侧
     xsides = [342, 1584] if len(entries) > 1 else ([342] if entries[0][1] else [1584])
     for cx in xsides:
-        out.append(_shape(ctx.X(cx), ctx.Y(388), 168 * ctx.sx, 3 * ctx.s, 1.5 * ctx.s, "#A8C3D6", s, e, a["key_fade"], -1))
-        out.append(_shape(ctx.X(cx), ctx.Y(734), 168 * ctx.sx, 2 * ctx.s, 1 * ctx.s, "#BAD2DD", s, e, a["key_fade"], -1))
+        out.append(_shape(ctx.X(cx), ctx.Y(388), 168 * ctx.sx, 3 * ctx.s, 1.5 * ctx.s, HEX_ACCENT, s, e, a["key_fade"], -1))
+        out.append(_shape(ctx.X(cx), ctx.Y(734), 168 * ctx.sx, 2 * ctx.s, 1 * ctx.s, HEX_ACCENT_LIGHT, s, e, a["key_fade"], -1))
     for row, left in entries:
         cx = ctx.X(342 if left else 1584)
         cy = ctx.Y(562)
@@ -662,20 +936,20 @@ def _ass_key(it, ctx):
         fs = _ass_fs(em, fam, ctx.platform)
         out.append("Dialogue: 1,%s,%s,%s,,0,0,0,,{\\an5\\pos(%.1f,%.1f)\\fs%.1f\\bord0\\shad0%s%s}%s" % (
             RP.ass_time(s), RP.ass_time(e), fam, cx, cy, fs,
-            _col(HEX_INK if not left else "#415869"), _fad(a["key_fade"]), row))
+            _col(HEX_INK if not left else HEX_KEY_LEFT), _fad(a["key_fade"]), row))
     return out
 
 def _ass_ending(it, ctx):
     a = ctx.anim
     rows = _clean_lines(it.get("text") or "")
     text = "".join(rows)
-    if not text:
-        return []
     s, e = float(it["start"]), float(it["end"])
+    out = [_shape(ctx.X(960), ctx.Y(882), 336 * ctx.sx, 2 * ctx.s, 1 * ctx.s, HEX_ACCENT, s, e,
+                  a["key_fade"], -1, no_out=True)]
+    if not text:
+        return out
     cut = (len(text) + 1) // 2
     left, right = text[:cut], text[cut:]
-    out = [_shape(ctx.X(960), ctx.Y(882), 336 * ctx.sx, 2 * ctx.s, 1 * ctx.s, "#A8C3D6", s, e,
-                  a["key_fade"], -1, no_out=True)]
     for part, cx in ((left, 382), (right, 1540)):
         if not part:
             continue
@@ -694,7 +968,7 @@ def _ass_jinju(it, ctx):
         return []
     rows = rows[:3]
     s, e = float(it["start"]), float(it["end"])
-    out = [_shape(ctx.X(960), ctx.Y(426), 192 * ctx.sx, 2 * ctx.s, 1 * ctx.s, "#A8C3D6", s, e, a["key_fade"], -1)]
+    out = [_shape(ctx.X(960), ctx.Y(426), 192 * ctx.sx, 2 * ctx.s, 1 * ctx.s, HEX_ACCENT, s, e, a["key_fade"], -1)]
     base = (88 if len(rows) <= 2 else 80) * ctx.s
     for j, row in enumerate(rows):
         base = min(base, _fit(row, base, 0.84 * ctx.W, "semibold" if j == 1 else "regular", 44 * ctx.s))
@@ -796,7 +1070,7 @@ def _ass_mddoc(it, ctx):
         pos = "\\move(%.1f,%.1f,%.1f,%.1f,0,%d)" % (vx, vy, vx, vy - scroll, dur)
     else:
         pos = "\\pos(%.1f,%.1f)" % (vx, vy)
-    tags = "\\an7%s%s\\fs%.1f\\bord0\\shad0%s%s" % (pos, clip, fs_body, _col("#475D6A"), _fad(a["md_fade"]))
+    tags = "\\an7%s%s\\fs%.1f\\bord0\\shad0%s%s" % (pos, clip, fs_body, _col(HEX_BODY), _fad(a["md_fade"]))
     out.append("Dialogue: 1,%s,%s,F_regular,,0,0,0,,{%s}%s" % (RP.ass_time(s), RP.ass_time(e), tags, body))
     return out
 
@@ -919,7 +1193,8 @@ def _prepare_layers(ctx, factory, exe):
             if vk in seen_visual:
                 continue
             seen_visual.add(vk)
-        no_out = (style == "结尾")
+        no_out = (style == "结尾") or (
+            style == "结尾卡片" and ctx.duration is not None and e >= float(ctx.duration) - 0.08)
         if style == "编号说明卡":
             layers += _win_block(factory, ctx, (682, 150, 1182, 902), s, e, r=36, border=4, blur=30, dy=18, opacity=46)
         elif style == "说明文字":
@@ -932,6 +1207,11 @@ def _prepare_layers(ctx, factory, exe):
         elif style == "结尾":
             layers += _win_block(factory, ctx, (676, 292, 568, 568), s, e, r=28, border=7, blur=30, dy=18,
                                  opacity=54, no_out=True)
+        elif style == "结尾卡片":
+            T = max(0.02, e - s)
+            fin, fout = _fade_dur(ctx, T, no_out)
+            path = factory.ending_card(it)
+            layers.append(dict(kind="static", s=s, e=e, path=path, fin=fin, fout=fout, no_out=no_out))
         elif style == "金句":
             layers += _win_block(factory, ctx, (878, 222, 164, 164), s, e, r=16, border=5, blur=20, dy=13, opacity=38)
         elif style == "钩子":
@@ -1079,17 +1359,25 @@ def _print_table(items):
             label += " [md:%s]" % os.path.basename(str(it.get("md", "")))
         if kind == "videodoc":
             label += " [视频:%s · 标题:%s]" % (os.path.basename(str(it.get("clip", ""))), it.get("title", ""))
+        if style == "结尾卡片":
+            label = "%s（%d 行）" % (it.get("title", ""), len(it.get("rows") or []))
         print("%-13s %-14s %-10s %s" % ("%.1f-%.1fs" % (float(it["start"]), float(it["end"])),
                                          style, "PingFang", label))
 
 
 def run(plan, args, rp, src, duration, W, H, has_audio, chapters, exe):
-    """高级感主入口；plan 已经 expand_plan + validate_plan。"""
+    """配色包主入口；plan 已经 expand_plan + validate_plan。"""
     global RP
     RP = rp
-    anim = rp.PACK_ANIM["高级感"]
+    pack = getattr(args, "style_pack", None)
+    if not pack:
+        sys.exit("尚未选择配色包：请先根据画面、穿衣颜色与视频内容推荐，并经用户确认后再传入")
+    set_style_pack(pack)
+    anim = rp.PACK_ANIM[pack]
     platform = "darwin" if sys.platform == "darwin" else "win32" if sys.platform.startswith("win") else "linux"
-    ctx = Ctx(plan, W, H, anim, platform)
+    if any((it.get("_style") == "结尾卡片") for it in plan.get("items", [])) and abs(W / float(H) - 16 / 9.0) > 0.025:
+        sys.exit("「结尾卡片」仅支持 16:9 画幅（当前 %dx%d）" % (W, H))
+    ctx = Ctx(plan, W, H, anim, platform, duration=duration)
     work = tempfile.mkdtemp(prefix="premium_pack_")
     try:
         bg_path = os.path.join(work, "bg.png")
@@ -1098,7 +1386,10 @@ def run(plan, args, rp, src, duration, W, H, has_audio, chapters, exe):
         with open(ass_path, "w", encoding="utf-8") as fh:
             fh.write(build_ass(plan, W, H, anim, platform))
         factory = AssetFactory(W, H, work)
-        layers = _prepare_layers(ctx, factory, exe)
+        try:
+            layers = _prepare_layers(ctx, factory, exe)
+        except ValueError as e:
+            sys.exit("结尾卡片渲染失败：%s" % e)
         statics, clips = _collect_layers(layers)
 
         if args.stills:
@@ -1116,13 +1407,13 @@ def run(plan, args, rp, src, duration, W, H, has_audio, chapters, exe):
             cmd += [os.path.join(outdir, "kf_%02d.jpg")]
             p = subprocess.run(cmd, capture_output=True, text=True)
             if p.returncode != 0:
-                sys.exit("高级感关键画面渲染失败:\n" + p.stderr[-3500:])
+                sys.exit("%s关键画面渲染失败:\n%s" % (pack, p.stderr[-3500:]))
             shots = sorted(glob.glob(os.path.join(outdir, "kf_*.jpg")))
             if chapters and not args.no_progress:
                 from chapter_overlay import draw_progress_frame
                 for shot, (t, _, _) in zip(shots, picks):
                     im = Image.open(shot).convert("RGBA")
-                    im = draw_progress_frame(im, t, duration, chapters, "高级感")
+                    im = draw_progress_frame(im, t, duration, chapters, pack)
                     im.convert("RGB").save(shot, quality=95)
             named = []
             for i, (shot, (t, name, label)) in enumerate(zip(shots, picks), 1):
@@ -1134,20 +1425,20 @@ def run(plan, args, rp, src, duration, W, H, has_audio, chapters, exe):
                 rp.contact_sheet(named, ["%.1fs %s" % (t, name) for t, name, _ in picks[:len(named)]],
                                  os.path.join(outdir, "contact.jpg"))
             if chapters and not args.no_progress:
-                print("已叠加章节进度条（高级感）：%s" % "｜".join(
-                    "%s %s" % (rp.fmt_ts(st), nm) for nm, st in chapters))
+                print("已叠加章节进度条（%s）：%s" % (pack, "｜".join(
+                    "%s %s" % (rp.fmt_ts(st), nm) for nm, st in chapters)))
             print("已输出 %d 张关键画面截图及拼图: %s（未生成或修改视频）" % (len(named), outdir))
             return
 
         base_name = os.path.splitext(os.path.basename(src))[0]
         output = os.path.abspath(args.output) if args.output else os.path.join(
-            os.getcwd(), base_name + "_高级感字幕预览.mp4")
+            os.getcwd(), base_name + "_" + pack + "字幕预览.mp4")
         if output == src:
             sys.exit("输出路径不能与原片相同，原片始终保留")
         if args.output and os.path.dirname(os.path.abspath(args.output)):
             os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
 
-        # 音效轨（与其它风格包共用同一合成器）；不提供 --no-sfx 时使用
+        # 音效轨（共用合成器）；不提供 --no-sfx 时使用
         sfx_path = None
         if not args.no_sfx:
             track = rp.build_sfx_track(sorted(plan["items"], key=lambda i: float(i["start"])), duration)
@@ -1179,27 +1470,27 @@ def run(plan, args, rp, src, duration, W, H, has_audio, chapters, exe):
         cmd += ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", raw_out]
         p = subprocess.run(cmd, capture_output=True, text=True)
         if p.returncode != 0:
-            sys.exit("高级感视频渲染失败:\n" + p.stderr[-3500:])
+            sys.exit("%s视频渲染失败:\n%s" % (pack, p.stderr[-3500:]))
         if with_bar:
             ch_json = os.path.join(work, "chapters.json")
             with open(ch_json, "w", encoding="utf-8") as fh:
                 json.dump([{"name": nm, "start": st} for nm, st in chapters], fh, ensure_ascii=False, indent=2)
             bar_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "add_progress_bar.py")
-            p2 = subprocess.run([sys.executable, bar_script, "--style-pack", "高级感", "--input", raw_out,
+            p2 = subprocess.run([sys.executable, bar_script, "--style-pack", pack, "--input", raw_out,
                                  "--chapters", "@" + ch_json, "--output", output],
                                 capture_output=True, text=True)
             if p2.returncode != 0:
-                sys.exit("高级感章节进度条叠加失败:\n" + (p2.stderr or p2.stdout)[-3500:])
+                sys.exit("%s章节进度条叠加失败:\n%s" % (pack, (p2.stderr or p2.stdout)[-3500:]))
         print("已输出: %s  (%dx%d, %.1fs)" % (output, W, H, duration))
         if with_bar:
-            print("已叠加章节进度条（高级感）：%s" % "｜".join(
-                "%s %s" % (rp.fmt_ts(st), nm) for nm, st in chapters))
+            print("已叠加章节进度条（%s）：%s" % (pack, "｜".join(
+                "%s %s" % (rp.fmt_ts(st), nm) for nm, st in chapters)))
         _print_table(sorted(plan["items"], key=lambda i: float(i["start"])))
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
-# ---------- 文案方案（--text-plan，高级感专属样式表） ----------
+# ---------- 文案方案（--text-plan，七套配色包共用的样式表） ----------
 def export_text_plan(plan, out, src_name=None):
     items = sorted(plan["items"], key=lambda i: float(i["start"]))
     name_of = lambda n: RP.STYLE_ALIASES.get(n, n)
@@ -1209,32 +1500,33 @@ def export_text_plan(plan, out, src_name=None):
         "# 剪辑文案方案（待确认）", "",
         "- 视频：`%s`" % os.path.basename(str(plan.get("video", ""))),
         "- 方案：`%s`" % (src_name or "剪辑方案.json"),
-        "- 风格包：`高级感`（极简海盐配色）",
+        "- 配色包：待定（剪辑方案确认后，按画面、穿衣颜色与视频内容推荐，经你确认后才出图）",
         "- 章节划分：%s" % (ch_summary if chapters else "未填写 chapters（请在方案 JSON 顶层补上，截图与成片会自动叠加章节进度条）"),
-        "- 口播字幕：`固定口播条`（全片统一采用 D 方案：深海蓝半透明圆角框＋雾白 2px 细描边＋雾白 semibold 字，无前置方块标记；按所在版式自动落位，字号过长自动缩）",
+        "- 口播字幕：`固定口播条`（全片统一采用 D 方案：深色半透明圆角框＋浅色 2px 细描边＋浅色 semibold 字，无前置方块标记；按所在版式自动落位，字号过长自动缩）",
         "", "## 一、样式表（锁定，只有名字和文本可改）", "",
-        "| 样式名 | 用途 | 高级感 · 极简海盐处理 |", "|---|---|---|",
-        "| 固定口播条 | 逐句口播字幕 | D 方案：深海蓝半透圆角框＋雾白边＋雾白字；无前置标记；按所在版式自动落位；钩子下方落位不压画面 |",
-        "| 编号说明卡 | 一个主题＋2–5 条并列要点 | 海盐白画布左文右画幅；标题＋①②③ 要点 |",
+        "| 样式名 | 用途 | 锁定版式（海盐蓝 / 雾玫粉 / 杏桃香槟 / 薰衣月砂 / 森雾亚麻 / 晴空柔黄 / 竹月茶金共用） |", "|---|---|---|",
+        "| 固定口播条 | 逐句口播字幕 | D 方案：深色半透圆角框＋浅色边＋浅色字；无前置标记；按所在版式自动落位；钩子下方落位不压画面 |",
+        "| 编号说明卡 | 一个主题＋2–5 条并列要点 | 浅色画布左文右画幅；标题＋①②③ 要点 |",
         "| 说明文字 | 长句解释、分步骤、总结 | 满幅视频压暗；两行分列人物左右 |",
         "| 上下分行标题 | 章节、概念标题 | 小引题＋大标题＋可选步骤提示；右侧圆角白边视频 |",
         "| 大字强调 | 左右两组短字概括 | 中间正方形人像；两侧大号文字/数字 |",
-        "| 结尾 | 结尾大字 | 极简海盐渐变底；正方形肖像居中，文字分列两侧 |",
-        "| 居中图片 | 重点展示一张图片（方案 A：压暗＋中央 60%） | 海盐白画册页；图片加白边居中，不压暗图片 |",
-        "| 显示md文档 | 播放一段 .md 提示词（文字较多） | 海盐白文档窗；右上正方形真人小窗；正文按时间段匀速滚动 |",
-        "| 视频讲解 | 播放一段讲解视频（顶部标题栏显示标题文案） | 海盐白画布；16:9 圆角讲解画幅；右上正方形真人小窗 |",
+        "| 结尾 | 片尾肖像页（`text` 可留空；不留空时分列两侧） | 配色包浅色渐变底；正方形肖像居中＋主色细线；无默认大字 |",
+        "| 居中图片 | 重点展示一张图片（方案 A：压暗＋中央 60%） | 浅色画册页；图片加白边居中，不压暗图片 |",
+        "| 显示md文档 | 播放一段 .md 提示词（文字较多） | 浅色文档窗；右上正方形真人小窗；正文按时间段匀速滚动 |",
+        "| 视频讲解 | 播放一段讲解视频（顶部标题栏显示标题文案） | 浅色画布；16:9 圆角讲解画幅；右上正方形真人小窗 |",
         "| 钩子 | 视频开头钩子（旧名「大头伸出」；必须 0 秒开始、至少 5 秒，段内只叠固定口播条） | 不做抠像；视频缩小到居中的圆角矩形白边框 |",
-        "| 金句 | 一句金句，1–3 行 | 极简海盐渐变底；上方正方形小像＋两行/三行深海墨大字 |",
+        "| 金句 | 一句金句，1–3 行 | 配色包浅色渐变底；上方正方形小像＋居中深色大字 |",
+        "| 结尾卡片 | 全屏收束页：标题＋副题＋2–5 行对照表（标题信息与对照行在第八、九节修改；段内不再叠口播条） | 配色包浅色渐变底；大标题＋右上总数；圆角浅色卡内四栏对照表；22px 语义断行不拆词，按内容自动缩字号 |",
         "", "> 钩子：旧方案写「大头伸出」仍可识别，新方案统一写「钩子」。",
         "> 上下分行标题：第 1 行＝小引题；最后 1 行（仅 3 行以上时）＝步骤提示；中间行＝大标题（可多行）。",
         "> 文档/图片/讲解视频的素材路径与标题在下方第四～六节修改；外观一律由锁定样式决定。",
         "", "## 二、花字文本（按时间顺序）", "",
-        "> 直接改「文本」列；换行写 `<br>`，`说明文字` 里细体/粗体可用 `|` 分隔。改完告诉我再出图片。", "",
+        "> 直接改「文本」列；换行写 `<br>`，`说明文字` 里细体/粗体可用 `|` 分隔。结尾卡片内容在第八、九节修改。", "",
         "| 序号 | 时间 | 样式名 | 文本 |", "|---|---|---|---|",
     ]
     for idx, it in enumerate(items, 1):
         n = name_of(it.get("style"))
-        if n == "固定口播条":
+        if n in ("固定口播条", "结尾卡片"):
             continue
         lines.append("| %d | %.2f–%.2f | %s | %s |" % (
             idx, float(it["start"]), float(it["end"]), n, RP._md_cell(it.get("text", ""))))
@@ -1287,8 +1579,7 @@ def export_text_plan(plan, out, src_name=None):
     if chapters:
         lines += [
             "> 改「开始时间」或「章节名」即可；时间写分:秒（如 00:00、00:30、01:05）。首章从 00:00 开始；"
-            "进度条会自动编号（1. 2. …，开头/结尾不编号）。改完回复「文字稿改好了」，关键画面截图和成片都会按这里自动叠加"
-            "高级感 · 极简海盐章节进度条（游标为原始卡通头像）。",
+            "进度条会自动编号（1. 2. …，开头/结尾不编号）。改完回复「文字稿改好了」，配色推荐与截图会在剪辑方案确认后进行。",
             "", "| 序号 | 开始时间 | 章节名 |", "|---|---|---|",
         ]
         for idx, (nm, st) in enumerate(chapters, 1):
@@ -1297,8 +1588,29 @@ def export_text_plan(plan, out, src_name=None):
         lines.append(
             "> 当前方案未写章节划分：请在方案 JSON 顶层加 `\"chapters\": [{\"name\": \"章节名\", \"start\": 0}, ...]`（起始秒），"
             "或直接告诉我章节名与分秒时间点。写了 chapters 之后，关键画面截图与成片都会自动叠加章节进度条。")
-    lines += ["", "---", "", "确认方式：改完文字后回复「文字稿改好了」，我再按这份方案生成关键画面截图（每张都带章节进度条）；",
-              "截图确认后才渲染视频（成片连同章节进度条一起生成）。"]
+    cards = [it for it in items if name_of(it.get("style")) == "结尾卡片"]
+    if cards:
+        card = cards[0]
+        lines += ["", "## 八、结尾卡片标题信息（可直接改「内容」列）", "",
+                  "> 标题、副题保持单行；副题留空则不显示。眉题与徽标说明留空时使用默认装饰文案。",
+                  "", "| 序号 | 字段 | 内容 |", "|---|---|---|"]
+        meta = [("标题", card.get("title", "")), ("副题", card.get("subtitle", "")),
+                ("眉题（可选）", card.get("eyebrow", "ENDING NOTES  /  DSH MODES")),
+                ("徽标说明（可选）", card.get("badge_label", "MODES TOTAL"))]
+        for i, (field, val) in enumerate(meta, 1):
+            lines.append("| %d | %s | %s |" % (i, field, RP._md_cell(val)))
+        lines += ["", "## 九、结尾卡片对照行（只改内容，不增删列）", "",
+                  "> 行内换行写 `<br>`；可修改已有内容，也可在末尾追加一行（最多 5 行）。需要删除行或大改结构请直接告诉我。",
+                  "", "| 序号 | 模式 | 英文标识 | 它是什么 | 适合场景 | 边界 / 提醒 |",
+                  "|---|---|---|---|---|---|"]
+        for i, row in enumerate(card.get("rows") or [], 1):
+            lines.append("| %d | %s | %s | %s | %s | %s |" % (
+                i, RP._md_cell(row.get("name", "")), RP._md_cell(row.get("tag", "")),
+                RP._md_cell(row.get("what", "")), RP._md_cell(row.get("fit", "")),
+                RP._md_cell(row.get("boundary", ""))))
+    lines += ["", "---", "",
+              "确认方式：改完文字后回复「文字稿改好了」，我先回写方案；然后会根据画面、穿衣颜色与视频内容推荐最合适的配色包，",
+              "经你确认配色后再出关键画面截图（每张都带所选配色包的章节进度条）；截图确认后才渲染视频。"]
     with open(out, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
     return out

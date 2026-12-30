@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""给已有视频叠加「高级感 · 极简海盐」章节进度条（顶部 132px 安全区）。
+"""给已有视频叠加章节进度条（海盐蓝 / 雾玫粉 / 杏桃香槟 / 薰衣月砂 / 森雾亚麻 / 晴空柔黄 / 竹月茶金，顶部 132px 安全区）。
 
-- 固定全宽浅海盐白圆角带；
-- 已播/未播细轨、章节节点、当前章海盐白细边胶囊、右上角总时长；
-- 游标固定使用技能自带 assets/cartoon-avatar.png（原始卡通头像，圆形）；
+- 固定全宽浅色圆角带，颜色由所选配色包决定；
+- 已播/未播细轨、章节节点、当前章浅色细边胶囊、右上角总时长；
+- 游标配色由所选配色包决定（海盐蓝 / 雾玫粉 / 杏桃香槟 / 薰衣月砂 / 森雾亚麻 / 晴空柔黄 / 竹月茶金同款罗盘造型）；
 - 全部几何与 premium_progress.py 的截图版共用，当前章切换约 0.2s 缓入缓出。
 """
 import argparse
@@ -16,7 +16,8 @@ import tempfile
 import numpy as np
 from PIL import Image, ImageDraw
 
-from add_progress_bar import DEFAULT_AVATAR, auto_number, parse_chapters, probe
+from add_progress_bar import DEFAULT_AVATARS, auto_number, parse_chapters, probe
+from style_palettes import STYLE_PACKS
 
 import premium_progress as PP
 
@@ -37,21 +38,24 @@ def _write_played_raw(path, W, line_h, x0, x1, y, color, duration, fps=30):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="高级感 · 极简海盐：章节进度条叠加")
-    ap.add_argument("--style-pack", default="高级感", help=argparse.SUPPRESS)
+    ap = argparse.ArgumentParser(description="章节进度条叠加（按所选配色包换色）")
+    ap.add_argument("--style-pack", choices=STYLE_PACKS, required=True, help="配色包；先向用户确认后再传")
     ap.add_argument("--input", required=True)
     ap.add_argument("--chapters", required=True)
     ap.add_argument("--output", default=None)
-    ap.add_argument("--avatar", default=DEFAULT_AVATAR)
-    ap.add_argument("--font", default=None, help="保留统一 CLI 兼容；高级感进度条字重由预设锁定")
+    ap.add_argument("--avatar", default=None, help="圆形游标 PNG 路径；默认按所选配色包")
+    ap.add_argument("--font", default=None, help="保留统一 CLI 兼容；字重由预设锁定")
     ap.add_argument("--played-color", default="black@0.48", help=argparse.SUPPRESS)
     ap.add_argument("--position", default="top", help=argparse.SUPPRESS)
     ap.add_argument("--no-numbering", action="store_true")
     args = ap.parse_args(argv)
     if args.position != "top":
-        sys.exit("高级感进度条锁定为顶部，不支持 --position bottom")
+        sys.exit("章节进度条锁定为顶部，不支持 --position bottom")
     if args.played_color != "black@0.48":
-        sys.exit("高级感进度条样式锁定，不支持 --played-color")
+        sys.exit("章节进度条样式锁定，不支持 --played-color")
+    PP.set_style_pack(args.style_pack)
+    if not args.avatar:
+        args.avatar = DEFAULT_AVATARS[args.style_pack]
 
     from add_progress_bar import get_ffmpeg
     exe = get_ffmpeg()
@@ -60,13 +64,13 @@ def main(argv=None):
         sys.exit("输入视频不存在: " + src)
     avatar_path = os.path.abspath(args.avatar)
     if not os.path.isfile(avatar_path):
-        sys.exit("头像图片不存在: " + avatar_path)
+        sys.exit("游标图片不存在: " + avatar_path)
     duration, W, H = probe(exe, src)
     chapters = parse_chapters(args.chapters, duration)
     if not args.no_numbering:
         chapters = auto_number(chapters)
     out = os.path.abspath(args.output or os.path.join(
-        os.path.dirname(src), os.path.splitext(os.path.basename(src))[0] + "_章节进度条.mp4"))
+        os.path.dirname(src), os.path.splitext(os.path.basename(src))[0] + "_%s章节进度条.mp4" % args.style_pack))
     if out == src:
         sys.exit("输出路径不能与输入视频相同")
 
@@ -90,7 +94,7 @@ def main(argv=None):
         av_size = m["avatar_px"]
         av_y = int(round(m["avatar_y"] - av_size / 2.0))
 
-        # 输入顺序：0 视频，1 header 静态 PNG，2 已播横向 raw，3..N 当前章胶囊 PNG，最后卡通头像
+        # 输入顺序：0 视频，1 header 静态 PNG，2 已播横向 raw，3..N 当前章胶囊 PNG，最后同色系罗盘游标
         cmd = [exe, "-hide_banner", "-loglevel", "warning", "-y", "-i", src,
                "-loop", "1", "-framerate", "30", "-t", "%.3f" % duration, "-i", header_path,
                "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "%dx%d" % (W, line_h), "-r", "30", "-i", raw_path]

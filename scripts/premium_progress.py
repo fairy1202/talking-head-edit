@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""高级感 · 极简海盐：章节进度条的静帧绘制与公共几何。
+"""海盐蓝 / 雾玫粉 / 杏桃香槟 / 薰衣月砂 / 森雾亚麻 / 晴空柔黄 / 竹月茶金：章节进度条的静帧绘制与公共几何。
 
-进度游标固定使用技能自带的 assets/cartoon-avatar.png（原始卡通头像，圆形）。
-- 单帧截图：chapter_overlay.draw_progress_frame(..., "高级感")
+七套配色包共用同一套几何；颜色与同色系罗盘游标按配色包切换。
+- 单帧截图：chapter_overlay.draw_progress_frame(..., "海盐蓝"|"雾玫粉")
 - 成片叠加：add_premium_progress_bar.py 用同一套几何预渲染 PNG 后用 ffmpeg 叠加
 """
 import glob
@@ -10,6 +10,8 @@ import math
 import os
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+from style_palettes import PALETTES
 
 AVATAR_SIZE = 64.0          # 1080p 基准
 X0, X1 = 74.0, 1774.0
@@ -24,6 +26,34 @@ COLOR_MUTED_LIGHT = (146, 168, 179)
 COLOR_TRACK = (204, 221, 227)
 COLOR_PAIR = (251, 253, 248)
 COLOR_PILL_LINE = (174, 199, 211)
+
+
+def set_style_pack(name):
+    """切换本进程的章节条颜色（只改变颜色，不改几何）。"""
+    if name not in PALETTES:
+        raise ValueError("未知配色包：%s" % name)
+    p = PALETTES[name]
+    g = globals()
+    g["INK"] = p["INK"]
+    g["MUTED"] = p["MUTED"]
+    g["MUTED_LIGHT"] = p["MUTED_LIGHT"]
+    g["TRACK"] = p["TRACK"]
+    g["WHITE"] = p["WHITE"]
+    g["SHADOW"] = p["SHADOW"]
+    g["COLOR_INK"] = p["INK"]
+    g["COLOR_MUTED"] = p["MUTED"]
+    g["COLOR_MUTED_LIGHT"] = p["MUTED_LIGHT"]
+    g["COLOR_TRACK"] = p["TRACK"]
+    g["COLOR_PAIR"] = p["WHITE"]
+    g["BAR_FILL"] = p["BAR_FILL"]
+    g["BAR_OUTLINE"] = p["BAR_OUTLINE"]
+    g["BAR_LINE"] = p["BAR_LINE"]
+    g["PILL_FILL"] = p["PILL_FILL"]
+    g["PILL_OUTLINE"] = p["PILL_OUTLINE"]
+    g["CURSOR_SHADOW"] = p["CURSOR_SHADOW"]
+
+
+set_style_pack("海盐蓝")
 
 
 def _first(patterns, fallback=None):
@@ -130,8 +160,8 @@ def static_header(W, H, chapters, duration):
     d = ImageDraw.Draw(layer, "RGBA")
     sx, sy = m["sx"], m["sy"]
     d.rounded_rectangle((12 * sx, 9 * sy, W - 13 * sx, 131 * sy), radius=30 * sy,
-                        fill=(248, 251, 247, 176), outline=(255, 255, 255, 155), width=max(1, round(sx)))
-    d.line((44 * sx, 132 * sy, W - 44 * sx, 132 * sy), fill=(178, 202, 214, 120), width=max(1, round(sy)))
+                        fill=BAR_FILL, outline=BAR_OUTLINE, width=max(1, round(sx)))
+    d.line((44 * sx, 132 * sy, W - 44 * sx, 132 * sy), fill=BAR_LINE, width=max(1, round(sy)))
     xs = _node_xs(chapters, duration, m)
     # 未播轨
     d.line((m["x0"], m["y"], m["x1"], m["y"]), fill=COLOR_TRACK + (235,), width=max(2, round(3 * sy)))
@@ -185,7 +215,7 @@ def draw_active_pill(base, W, H, label, node_x):
     lx, ly, tw, f, (x0, y0, x1, y1) = _pill_geom(W, H, label, node_x)
     d = ImageDraw.Draw(base, "RGBA")
     d.rounded_rectangle((x0, y0, x1, y1), radius=metrics(W, H)["pill_r"],
-                        fill=(251, 253, 248, 236), outline=COLOR_PILL_LINE + (230,), width=max(1, round(metrics(W, H)["sx"])))
+                        fill=PILL_FILL, outline=PILL_OUTLINE, width=max(1, round(metrics(W, H)["sx"])))
     d.text((lx, ly), str(label), font=f, fill=COLOR_INK + (255,), anchor="lm")
 
 
@@ -197,7 +227,7 @@ def _avatar_shadow(W, H, xs, duration, t, avatar_px, avatar_path):
 
 
 def draw_avatar(base, W, H, chapters, duration, t, avatar_path):
-    """原始卡通圆形头像游标（带轻投影），圆心对真实播放进度。"""
+    """同色系罗盘圆形游标（带轻投影），圆心对真实播放进度。"""
     m = metrics(W, H)
     xs = _node_xs(chapters, duration, m)
     if not xs:
@@ -208,14 +238,15 @@ def draw_avatar(base, W, H, chapters, duration, t, avatar_path):
     msk = Image.new("L", (W, H), 0)
     msk.paste(av.getchannel("A"), (ax, ay))
     sh = msk.filter(ImageFilter.GaussianBlur(max(3, 9 * m["sy"]))).point(lambda v: int(v * 0.17))
-    layer = Image.new("RGBA", (W, H), (29, 46, 57, 0))
+    layer = Image.new("RGBA", (W, H), CURSOR_SHADOW + (0,))
     layer.putalpha(sh)
     base.alpha_composite(layer)
     base.alpha_composite(av, (ax, ay))
 
 
-def draw_frame(base, t, duration, chapters, avatar_path):
-    """把极简海盐章节进度条叠到一帧 RGBA 图像上；供 chapter_overlay 调用。"""
+def draw_frame(base, t, duration, chapters, avatar_path, style_pack="海盐蓝"):
+    """把所选配色包的章节进度条叠到一帧 RGBA 图像上；供 chapter_overlay 调用。"""
+    set_style_pack(style_pack)
     W, H = base.size
     if not chapters:
         return base

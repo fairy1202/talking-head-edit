@@ -5,13 +5,13 @@
 而是为每个截图时间点只截取它附近的一个小窗口（默认 t-3s ~ t+1s）：
   * 只把该时刻真正生效的字幕、花字和联动画面效果放进这个窗口的滤镜图；
   * 在截取窗口里按原时间相位完成动效，再在窗口内单独抽取一帧；
-  * 最后用原视频的真实时间点叠加章节进度条（质感 / 撕纸感 / 高级感同一入口）。
+  * 最后用原视频的真实时间点叠加所选配色包的章节进度条（132px 顶部安全区）。
 开头钩子「钩子」（旧名「大头伸出」）必须在 0 秒开始且至少 5 秒，单独按原片从 0 秒渲染该段，
 不在时间上裁剪钩子段。
 
 用法与 render_preview.py --stills 类似：
     python3 scripts/render_stills_windowed.py \
-        --plan plan.json --style-pack 撕纸感 --stills "关键画面"
+        --plan plan.json --style-pack 海盐蓝 --stills "关键画面"
 
     # 指定截图时间点（原视频秒数）
     python3 scripts/render_stills_windowed.py ... --stills-times "3.0,27.8,67.8"
@@ -76,9 +76,14 @@ def auto_picks(expanded_plan, duration):
     for g in sorted(groups.values(), key=lambda z: (float(z[0]["start"]), z[0].get("_style", ""))):
         s, e = float(g[0]["start"]), float(g[0]["end"])
         starts = [float(t) for it in g for t in (it.get("item_starts") or [])]
+        if not starts and g[0].get("_style") in ("编号说明卡", "说明文字"):
+            starts = [float(t) for it in g for t in rp.panel_item_times(it)[1]]
         t = max(starts) + 0.45 if starts else s + min(1.0, (e - s) * 0.5)
         t = min(max(t, s + 0.1), max(s + 0.1, e - 0.1), max(0.0, duration - 0.1))
-        label = g[0].get("text", "").replace("\n", " / ").replace("|", "")[:24]
+        if g[0].get("_style") == "结尾卡片":
+            label = str(g[0].get("title") or "")[:24]
+        else:
+            label = g[0].get("text", "").replace("\n", " / ").replace("|", "")[:24]
         picks.append({"t": round(t, 2), "style": g[0].get("_style", ""), "label": label})
     return picks
 
@@ -86,7 +91,8 @@ def auto_picks(expanded_plan, duration):
 def main():
     ap = argparse.ArgumentParser(description="窗口化关键画面渲染：只为每个截图点附近几秒建立滤镜图，字幕很多也很快")
     ap.add_argument("--plan", required=True)
-    ap.add_argument("--style-pack", choices=rp.STYLE_PACKS, default="质感")
+    ap.add_argument("--style-pack", choices=rp.STYLE_PACKS, required=True,
+                    help="配色包；先经用户确认，再出关键画面")
     ap.add_argument("--stills", required=True, metavar="DIR")
     ap.add_argument("--stills-times", default=None, help="指定截图时间点（原视频秒数，逗号分隔）；不填则自动挑选")
     ap.add_argument("--extra-times", default=None, help="在自动/指定截图点之外额外增加的核对帧时间点（秒，逗号分隔）")
