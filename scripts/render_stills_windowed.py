@@ -16,8 +16,8 @@
     # 指定截图时间点（原视频秒数）
     python3 scripts/render_stills_windowed.py ... --stills-times "3.0,27.8,67.8"
 
-    # 额外增加核对帧（例如固定署名的两句）
-    python3 scripts/render_stills_windowed.py ... --extra-times "358.6,359.5"
+    # 额外增加核对帧（例如片尾最后 2 秒）
+    python3 scripts/render_stills_windowed.py ... --extra-times "243.8,245.3"
 
 输出：<目录>/NN_XXXXXs_<样式>.jpg 与 contact.jpg；不生成、不修改视频文件。
 """
@@ -103,13 +103,18 @@ def main():
     a = ap.parse_args()
 
     plan = json.load(open(a.plan, encoding="utf-8"))
-    expanded = rp.expand_plan(plan)
-    rp.validate_plan(expanded)
     ff = rp.get_ffmpeg()
     src = os.path.abspath(plan["video"])
     if not os.path.isfile(src):
         sys.exit("找不到视频: " + src)
     duration, W, H, has_audio = rp.probe(ff, src)
+    # 成片最后 2 秒固定为结尾页 + 片尾字幕；窗口子渲染不再重复注入
+    try:
+        plan, n_tail = rp.reserve_ending(plan, duration)
+    except (KeyError, TypeError, ValueError) as e:
+        sys.exit("片尾保留失败：%s" % e)
+    expanded = rp.expand_plan(plan)
+    rp.validate_plan(expanded)
     chapters = [] if a.no_progress else rp.resolve_chapters(plan, numbered=True)
 
     explicit = parse_times(a.stills_times)
@@ -184,7 +189,7 @@ def main():
 
             cmd = [sys.executable, os.path.join(HERE, "render_preview.py"), "--plan", sp,
                    "--style-pack", a.style_pack, "--stills", shots_dir,
-                   "--stills-times", "%.3f" % local_t, "--no-progress"]
+                   "--stills-times", "%.3f" % local_t, "--no-progress", "--no-auto-ending"]
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode != 0:
                 sys.exit("窗口关键画面渲染失败（%.2fs）：\n%s" % (t, r.stderr[-2500:]))
@@ -204,6 +209,9 @@ def main():
                          ["%.1fs %s · %s" % (p["t"], p["style"], p.get("label", "")) for p in finals],
                          os.path.join(outdir, "contact.jpg"), cols=4)
         print("已输出 %d 张关键画面截图及拼图: %s（窗口化渲染，未生成或修改视频）" % (len(finals), outdir))
+        if n_tail:
+            print("片尾固定保留最后 %.1f 秒：已截断/替换与片尾重叠的 %d 个条目" % (
+                min(rp.ENDING_SECONDS, duration), n_tail))
         if chapters:
             print("已叠加章节进度条（%s）：%s" % (a.style_pack, "｜".join(
                 "%s %s" % (rp.fmt_ts(st), nm) for nm, st in chapters)))

@@ -60,6 +60,9 @@ STYLE_NAMES = (
     "显示md文档", "视频讲解", "钩子", "金句", "结尾卡片",
 )
 STYLE_ALIASES = {"大头伸出": "钩子"}
+# 成片最后 2 秒固定为片尾：结尾花字 + 固定口播条字幕，文案由用户锁定，不再依赖口播。
+ENDING_SECONDS = 2.0
+ENDING_TEXT = "我是雨小洛，下期视频见"
 
 TEXT_STYLES = {
     "固定口播条": {"kind": "caption"},
@@ -117,6 +120,38 @@ def expand_plan(plan):
             items.append(it)
     out["items"] = items
     return out
+
+
+def reserve_ending(plan, duration):
+    """成片最后 2 秒固定为片尾，返回 (plan, 被截断/替换的条目数)。
+
+    在探片拿到时长后、expand_plan 之前调用（传入原始方案）。片尾窗口里只保留
+    「结尾」花字与「固定口播条」字幕，两者文案固定为 ENDING_TEXT，不写入或依赖
+    口播转写。任何伸进最后 2 秒的正文条目都截到片尾窗口之前，避免压住片尾。
+    """
+    duration = float(duration)
+    if duration <= ENDING_SECONDS + 0.05:
+        raise ValueError("视频时长 %.2fs 过短，无法保留 %.1f 秒片尾" % (duration, ENDING_SECONDS))
+    tail_start = duration - ENDING_SECONDS
+    kept, touched = [], 0
+    for it in plan.get("items") or []:
+        s, e = float(it["start"]), float(it["end"])
+        if e <= tail_start + 0.02:
+            kept.append(it)
+            continue
+        touched += 1
+        if s < tail_start - 0.02:
+            new = dict(it)
+            new["end"] = round(tail_start, 3)
+            if float(new["end"]) - s > 0.02:
+                kept.append(new)
+    start = round(tail_start, 3)
+    end = round(duration, 3)
+    plan["items"] = kept + [
+        {"style": "结尾", "start": start, "end": end, "text": ENDING_TEXT},
+        {"style": "固定口播条", "start": start, "end": end, "text": ENDING_TEXT},
+    ]
+    return plan, touched
 
 
 def _require_str(errs, value, label):
@@ -635,6 +670,7 @@ def main():
                     help="手动指定关键画面时间点，逗号分隔；不填则按每个样式段自动挑")
     ap.add_argument("--no-progress", action="store_true",
                     help="不叠加章节进度条（默认方案写了 chapters 时，截图与成片都自动叠加）")
+    ap.add_argument("--no-auto-ending", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--text-plan", default=None, metavar="MD",
                     help="先导出「样式表名字＋文本」的 .md 文案方案，不生成图片/视频，等用户改完文字稿再出图")
     ap.add_argument("--apply-text", default=None, metavar="MD",
@@ -660,12 +696,6 @@ def main():
         print("已把 %d 处文案改动写回方案: %s" % (n, out))
         return
 
-    try:
-        plan = expand_plan(plan)
-        validate_plan(plan)
-    except ValueError as e:
-        sys.exit(str(e))
-
     if not a.style_pack:
         sys.exit("尚未选择配色包：请先根据画面、穿衣颜色与视频内容推荐，并经用户确认后再传入 --style-pack 出图或渲染")
     src = os.path.abspath(plan["video"])
@@ -673,6 +703,19 @@ def main():
         sys.exit("找不到视频: " + src)
     exe = get_ffmpeg()
     duration, W, H, has_audio = probe(exe, src)
+    if not a.no_auto_ending:
+        try:
+            plan, n_tail = reserve_ending(plan, duration)
+        except (KeyError, TypeError, ValueError) as e:
+            sys.exit("片尾保留失败：%s" % e)
+        if n_tail:
+            print("片尾固定保留最后 %.1f 秒：已截断/替换与片尾重叠的 %d 个条目，并自动叠加结尾花字与字幕" % (
+                min(ENDING_SECONDS, duration), n_tail))
+    try:
+        plan = expand_plan(plan)
+        validate_plan(plan)
+    except ValueError as e:
+        sys.exit(str(e))
     chapters = resolve_chapters(plan, numbered=True)
     if chapters:
         for nm, st in chapters:
